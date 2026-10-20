@@ -25,13 +25,17 @@ documents remain in Drive and are listed separately in `native-documents.json`.
 The backup does not include browser profile data or unsaved browser controls.
 Use Studio's Save preset button to persist controls changed in the browser.
 
-Download `manifest.json`, `project_backup.py`, all `data-*.zip` parts and
-`repository.bundle` from that folder into one directory. `cloud-verification.json`
+Download `manifest.json`, `transport.json`, `project_backup.py`, all `data-*`
+files and `repository.bundle` from that folder into one directory. Files above
+the connector's 100 MiB limit are split into pieces of at most 80 MiB.
+The `join` command reassembles them and verifies their SHA-256 checksums.
+`cloud-verification.json`
 records the uploaded file IDs and sizes. The manifest maps every original file
 to SHA-256 chunks in ordinary ZIP archives, storing repeated content once.
 The Python helper needs only the standard library, without installed packages.
 
 ```powershell
+python project_backup.py join C:\Backups\CFL-2026-10-20
 python project_backup.py verify C:\Backups\CFL-2026-10-20
 python project_backup.py restore C:\Backups\CFL-2026-10-20 --output C:\Restored\CFL
 ```

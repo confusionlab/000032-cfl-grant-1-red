@@ -183,6 +183,66 @@ def verify(args):
     print("All archive SHA-256 checks passed.")
 
 
+def transport(args):
+    """Split large ZIPs below the connector's 100 MiB upload limit."""
+    root = args.backup.resolve(strict=True)
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    limit = args.max_mib * 1024 * 1024
+    if not 1 <= args.max_mib <= 90:
+        raise ValueError("Transport piece size must be between 1 and 90 MiB")
+    result = {"schema": "custom-paint-transport/1", "maxPieceBytes": limit, "files": []}
+    for archive in manifest["archives"]:
+        path = root / archive["name"]
+        record = {"name": archive["name"], "bytes": archive["bytes"], "sha256": archive["sha256"], "parts": []}
+        if path.stat().st_size <= limit:
+            record["parts"].append({"name": path.name, "bytes": path.stat().st_size, "sha256": archive["sha256"]})
+        else:
+            with path.open("rb") as source:
+                index = 1
+                for data in iter(lambda: source.read(limit), b""):
+                    name = f"{path.name}.part{index:03d}"
+                    piece = root / name
+                    piece.write_bytes(data)
+                    record["parts"].append({"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+                    index += 1
+        result["files"].append(record)
+        print(f"Prepared {path.name}: {len(record['parts'])} transport pieces", flush=True)
+    write_json(root / "transport.json", result)
+    plan = [part for record in result["files"] for part in record["parts"]]
+    write_json(root / "upload-plan.json", plan)
+    print(json.dumps({"pieces": len(plan), "bytes": sum(p["bytes"] for p in plan)}), flush=True)
+
+
+def join(args):
+    root = args.backup.resolve(strict=True)
+    plan = json.loads((root / "transport.json").read_text(encoding="utf-8"))
+    for record in plan["files"]:
+        target = root / str(safe_relative(record["name"]))
+        if target.exists():
+            if target.stat().st_size != record["bytes"] or hashes(target)["sha256"] != record["sha256"]:
+                raise ValueError(f"Existing archive has unexpected contents: {target}")
+            continue
+        temporary = target.with_name(target.name + ".joining")
+        sha, count = hashlib.sha256(), 0
+        with temporary.open("wb") as output:
+            for part in record["parts"]:
+                source = root / str(safe_relative(part["name"]))
+                part_sha, part_count = hashlib.sha256(), 0
+                for chunk in read_chunks(source):
+                    part_sha.update(chunk)
+                    part_count += len(chunk)
+                    sha.update(chunk)
+                    count += len(chunk)
+                    output.write(chunk)
+                if part_count != part["bytes"] or part_sha.hexdigest() != part["sha256"]:
+                    raise ValueError(f"Transport piece checksum mismatch: {source}")
+        if count != record["bytes"] or sha.hexdigest() != record["sha256"]:
+            raise ValueError(f"Reassembled archive checksum mismatch: {target}")
+        temporary.rename(target)
+        print(f"Reassembled and verified {target.name}", flush=True)
+    print("All transport pieces reassembled; archive SHA-256 checks passed.")
+
+
 def restore(args):
     root = args.backup.resolve(strict=True)
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
@@ -231,6 +291,13 @@ def main():
     c = commands.add_parser("verify")
     c.add_argument("backup", type=Path)
     c.set_defaults(run=verify)
+    c = commands.add_parser("transport")
+    c.add_argument("backup", type=Path)
+    c.add_argument("--max-mib", type=int, default=80)
+    c.set_defaults(run=transport)
+    c = commands.add_parser("join")
+    c.add_argument("backup", type=Path)
+    c.set_defaults(run=join)
     c = commands.add_parser("restore")
     c.add_argument("backup", type=Path)
     c.add_argument("--output", type=Path, required=True)
