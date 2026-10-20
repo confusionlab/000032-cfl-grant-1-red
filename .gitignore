@@ -1,0 +1,13 @@
+node_modules/
+dist/
+local/
+public/shot/
+artifacts/
+*.blend1
+__pycache__/
+*.pyc
+.DS_Store
+/public/calibration/
+/public/animation/
+/public/review/
+/public/oil-research/

@@ -1,0 +1,486 @@
+[
+  {
+    "identifier": "Socket_64",
+    "label": "Contour Guide",
+    "type": "NodeSocketBool",
+    "value": true,
+    "description": "Shared view-space contour guidance; follows the active scene camera."
+  },
+  {
+    "identifier": "Socket_65",
+    "label": "Contour Strength",
+    "type": "NodeSocketFloat",
+    "value": 0.8500000238418579,
+    "description": "Shared view-space contour guidance; follows the active scene camera.",
+    "min_value": 0.0,
+    "max_value": 1.0
+  },
+  {
+    "identifier": "Socket_66",
+    "label": "Contour Radius",
+    "type": "NodeSocketFloat",
+    "value": 0.11999999731779099,
+    "description": "Shared view-space contour guidance; follows the active scene camera.",
+    "min_value": 0.004999999888241291,
+    "max_value": 0.30000001192092896
+  },
+  {
+    "identifier": "Socket_67",
+    "label": "Surface Flow",
+    "type": "NodeSocketFloat",
+    "value": 0.25,
+    "description": "Shared view-space contour guidance; follows the active scene camera.",
+    "min_value": 0.0,
+    "max_value": 1.0
+  },
+  {
+    "identifier": "Socket_68",
+    "label": "Contour Clearance",
+    "type": "NodeSocketFloat",
+    "value": 0.014999999664723873,
+    "description": "Shared view-space contour guidance; follows the active scene camera.",
+    "min_value": 0.0,
+    "max_value": 0.05000000074505806
+  },
+  {
+    "identifier": "Socket_69",
+    "label": "Contour Avoidance",
+    "type": "NodeSocketFloat",
+    "value": 0.0,
+    "description": "Shared view-space contour guidance; follows the active scene camera.",
+    "min_value": 0.0,
+    "max_value": 1.0
+  },
+  {
+    "identifier": "Socket_70",
+    "label": "Contour Resolution",
+    "type": "NodeSocketInt",
+    "value": 160,
+    "description": "Shared view-space contour guidance; follows the active scene camera.",
+    "min_value": 64,
+    "max_value": 192
+  },
+  {
+    "identifier": "Input_8",
+    "label": "Padding",
+    "type": "NodeSocketFloat",
+    "min_value": -3.402820018375656e+38,
+    "max_value": 3.402820018375656e+38,
+    "description": "",
+    "value": 0.0
+  },
+  {
+    "identifier": "Input_36",
+    "label": "Random Seed Per Frame",
+    "type": "NodeSocketBool",
+    "description": "Randomize Stroke ID Per Frame of Animation",
+    "value": true
+  },
+  {
+    "identifier": "Input_37",
+    "label": "Seed",
+    "type": "NodeSocketInt",
+    "min_value": -2147483648,
+    "max_value": 2147483647,
+    "description": "Random Seed of Stroke ID",
+    "value": 0
+  },
+  {
+    "identifier": "Socket_53",
+    "label": "View Mode",
+    "type": "NodeSocketMenu",
+    "description": "",
+    "value": 2
+  },
+  {
+    "identifier": "Socket_50",
+    "label": "Camera Border",
+    "type": "NodeSocketBool",
+    "description": "",
+    "value": false
+  },
+  {
+    "identifier": "Input_28",
+    "label": "Cast Shadow",
+    "type": "NodeSocketBool",
+    "description": "",
+    "value": false
+  },
+  {
+    "identifier": "Socket_5",
+    "label": "Intersecting Edges",
+    "type": "NodeSocketBool",
+    "description": "",
+    "value": false
+  },
+  {
+    "identifier": "Socket_16",
+    "label": "Sharp Edges",
+    "type": "NodeSocketBool",
+    "description": "",
+    "value": false
+  },
+  {
+    "identifier": "Socket_47",
+    "label": "Smooth Iterations",
+    "type": "NodeSocketInt",
+    "min_value": 0,
+    "max_value": 4,
+    "description": "Workload limit enforced by Custom Paint.",
+    "value": 1
+  },
+  {
+    "identifier": "Input_39",
+    "label": "Crease Angle",
+    "type": "NodeSocketFloat",
+    "min_value": -3.4028234663852886e+38,
+    "max_value": 3.4028234663852886e+38,
+    "description": "",
+    "value": 1.309000015258789
+  },
+  {
+    "identifier": "Socket_62",
+    "label": "Align Curve Direction",
+    "type": "NodeSocketBool",
+    "description": "",
+    "value": true
+  },
+  {
+    "identifier": "Socket_58",
+    "label": "Wrapping",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.5
+  },
+  {
+    "identifier": "Socket_59",
+    "label": "Straighten",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.0
+  },
+  {
+    "identifier": "Socket_57",
+    "label": "Direction Factor",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.0
+  },
+  {
+    "identifier": "Socket_55",
+    "label": "Directional Flow",
+    "type": "NodeSocketFloat",
+    "min_value": -10000.0,
+    "max_value": 10000.0,
+    "description": "",
+    "value": 0.0
+  },
+  {
+    "identifier": "Socket_9",
+    "label": "Curve Detail Level",
+    "type": "NodeSocketInt",
+    "min_value": 1,
+    "max_value": 10,
+    "description": "Determine the Resolution of Each Stroke Workload limit enforced by Custom Paint.",
+    "value": 5
+  },
+  {
+    "identifier": "Socket_32",
+    "label": "Min/Max Threshold",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.20000000298023224
+  },
+  {
+    "identifier": "Socket_48",
+    "label": "2D/3D",
+    "type": "NodeSocketBool",
+    "description": "",
+    "value": true
+  },
+  {
+    "identifier": "Socket_52",
+    "label": "Fill Holes",
+    "type": "NodeSocketBool",
+    "description": "Moves scene in front of canvas to help fill gaps",
+    "value": false
+  },
+  {
+    "identifier": "Socket_51",
+    "label": "Fill Background",
+    "type": "NodeSocketBool",
+    "description": "",
+    "value": false
+  },
+  {
+    "identifier": "Input_12",
+    "label": "Viewport Density",
+    "type": "NodeSocketInt",
+    "min_value": 0,
+    "max_value": 16,
+    "description": "Workload limit enforced by Custom Paint.",
+    "value": 14
+  },
+  {
+    "identifier": "Socket_60",
+    "label": "Render Density",
+    "type": "NodeSocketInt",
+    "min_value": 0,
+    "max_value": 20,
+    "description": "Workload limit enforced by Custom Paint.",
+    "value": 16
+  },
+  {
+    "identifier": "Socket_6",
+    "label": "Density Threshold",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.5
+  },
+  {
+    "identifier": "Socket_3",
+    "label": "Min Stroke Length",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 4.0,
+    "description": "Screen mode: one unit is 10% of the image height. Independent of object size and camera depth.",
+    "value": 0.1510000079870224
+  },
+  {
+    "identifier": "Socket_4",
+    "label": "Max Stroke Length",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 4.0,
+    "description": "Screen mode: one unit is 10% of the image height. Independent of object size and camera depth.",
+    "value": 0.46000003814697266
+  },
+  {
+    "identifier": "Input_33",
+    "label": "Length Threshold",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.5
+  },
+  {
+    "identifier": "Input_9",
+    "label": "Min Stroke Width",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 10.0,
+    "description": "Screen mode: one unit is 1% of the image height. Independent of object size and camera depth.",
+    "value": 0.12999998033046722
+  },
+  {
+    "identifier": "Input_10",
+    "label": "Max Stroke Width",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 10.0,
+    "description": "Screen mode: one unit is 1% of the image height. Independent of object size and camera depth.",
+    "value": 1.9230000972747803
+  },
+  {
+    "identifier": "Socket_7",
+    "label": "Width Threshold",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.5
+  },
+  {
+    "identifier": "Input_19",
+    "label": "Min Stroke Opacity",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 1.0
+  },
+  {
+    "identifier": "Input_20",
+    "label": "Max Stroke Opacity",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 1.0
+  },
+  {
+    "identifier": "Input_21",
+    "label": "Opacity Threshold",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.5
+  },
+  {
+    "identifier": "Socket_45",
+    "label": "Brush Texture",
+    "type": "NodeSocketMenu",
+    "description": "",
+    "value": 0
+  },
+  {
+    "identifier": "Socket_46",
+    "label": "Brush Contrast",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.5
+  },
+  {
+    "identifier": "Input_13",
+    "label": "Hue Vairation",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.346994549036026
+  },
+  {
+    "identifier": "Input_15",
+    "label": "Saturation Variation",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.2158471643924713
+  },
+  {
+    "identifier": "Socket_18",
+    "label": "Value Variation",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.32513660192489624
+  },
+  {
+    "identifier": "Input_18",
+    "label": "Bump Strength",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 1.0
+  },
+  {
+    "identifier": "Socket_42",
+    "label": "Canvas",
+    "type": "NodeSocketMenu",
+    "description": "",
+    "value": 0
+  },
+  {
+    "identifier": "Socket_39",
+    "label": "Canvas Strength",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.0
+  },
+  {
+    "identifier": "Socket_40",
+    "label": "Canvas Scale",
+    "type": "NodeSocketFloat",
+    "min_value": -3.4028234663852886e+38,
+    "max_value": 3.4028234663852886e+38,
+    "description": "",
+    "value": 5.0
+  },
+  {
+    "identifier": "Socket_43",
+    "label": "Canvas Color",
+    "type": "NodeSocketColor",
+    "description": "",
+    "value": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  {
+    "identifier": "Socket_44",
+    "label": "Canvas Texture",
+    "type": "NodeSocketMenu",
+    "description": "",
+    "value": 0
+  },
+  {
+    "identifier": "Socket_61",
+    "label": "Light Strength",
+    "type": "NodeSocketFloat",
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "",
+    "value": 0.0
+  },
+  {
+    "identifier": "Socket_71",
+    "label": "Consistent Screen Strokes",
+    "type": "NodeSocketBool",
+    "value": true,
+    "description": "Use view-normalized seeding and stroke dimensions, independent of source object scale and depth."
+  },
+  {
+    "identifier": "Socket_80",
+    "label": "Fill Coverage",
+    "type": "NodeSocketBool",
+    "value": true,
+    "description": "Add bounded camera-space strokes to uncovered areas."
+  },
+  {
+    "identifier": "Socket_81",
+    "label": "Coverage Detail",
+    "type": "NodeSocketInt",
+    "value": 512,
+    "min_value": 64,
+    "max_value": 512,
+    "description": "Maximum full-image lattice dimension; 64-512. Actual work is cropped to projected layer bounds."
+  },
+  {
+    "identifier": "Socket_82",
+    "label": "Spill Balance",
+    "type": "NodeSocketFloat",
+    "value": 0.25,
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "Whole boundary-stroke placement: 0 inward, 0.5 centered, 1 outward. Does not trim brush shape. Curved strokes use an approximate projected footprint."
+  },
+  {
+    "identifier": "Socket_83",
+    "label": "Feature Fit",
+    "type": "NodeSocketFloat",
+    "value": 1.0,
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "Fit stroke width, length and direction to thin visible features. 0 preserves fixed brush behavior."
+  },
+  {
+    "identifier": "Socket_84",
+    "label": "Oil Edge Firmness",
+    "type": "NodeSocketFloat",
+    "value": 1.0,
+    "min_value": 0.0,
+    "max_value": 1.0,
+    "description": "Make oil brush edges firm and opaque while retaining the brush texture. 0 restores the original soft edge."
+  }
+]

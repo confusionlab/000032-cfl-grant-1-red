@@ -1,0 +1,11 @@
+import * as T from 'three';
+import {EXRLoader} from 'three/addons/loaders/EXRLoader.js';
+import {loadBlenderDisplay} from './display';
+import {fullscreenVertex,postFragment} from './shaders';
+const canvas=document.querySelector<HTMLCanvasElement>('#canvas')!,renderer=new T.WebGLRenderer({canvas,preserveDrawingBuffer:true});renderer.setSize(4096,2160,false);renderer.outputColorSpace=T.LinearSRGBColorSpace;renderer.toneMapping=T.NoToneMapping;
+const [image,shot,display]=await Promise.all([new EXRLoader().setDataType(T.HalfFloatType).loadAsync('/calibration/paint-linear.exr'),fetch('/shot/shot.json').then(r=>r.json()),loadBlenderDisplay()]);
+image.minFilter=T.LinearFilter;image.magFilter=T.LinearFilter;image.colorSpace=T.LinearSRGBColorSpace;
+const p=shot.post,material=new T.RawShaderMaterial({glslVersion:T.GLSL3,vertexShader:fullscreenVertex,fragmentShader:postFragment(T.ShaderChunk.tonemapping_pars_fragment),uniforms:{uImage:{value:image},uPixel:{value:new T.Vector2(1/4096,1/2160)},uEmboss:{value:p.embossStrength},uAngle:{value:p.embossDirection*Math.PI/180},uAberration:{value:p.aberration},uNoise:{value:p.noise},uChromaNoise:{value:p.chromaNoise},uApplyAgx:{value:1},...display}});
+const scene=new T.Scene();scene.add(new T.Mesh(new T.PlaneGeometry(2,2),material));renderer.render(scene,new T.Camera());
+document.querySelector('#status')!.textContent='Rendered';document.querySelector<HTMLButtonElement>('#export')!.disabled=false;
+document.querySelector<HTMLButtonElement>('#export')!.onclick=()=>canvas.toBlob(blob=>{if(!blob)return;const link=document.querySelector<HTMLAnchorElement>('#download')!;link.href=URL.createObjectURL(blob);link.hidden=false;},'image/png');

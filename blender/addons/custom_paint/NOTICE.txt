@@ -1,0 +1,5 @@
+Custom Paint Pipeline 0.1.0
+The vendor/ Python layer and linked Live Paint Filter node implementation derive from Tradigital3D Live Paint Filter 1.3.0 by Tradigital3D and TinkerBoi. Their copyright and GPL license are retained; this project is an editable derivative pipeline, with no claim of exclusive ownership over the original work. Brush/canvas image provenance remains in the linked engine library and original asset sources.
+Project additions: global/profile/scene/layer inheritance, Custom Paint sidebar, live settings synchronization, stable paint roles, linked engine policy, Blender 5.2 modifier API compatibility.
+
+Custom Paint 0.2 adds the project-authored camera-space visibility raster, shared silhouette/depth/surface line field, source-driven update/cache system and curve-growth steering integration. Original vendor nodes/shaders/assets retain their original attribution.

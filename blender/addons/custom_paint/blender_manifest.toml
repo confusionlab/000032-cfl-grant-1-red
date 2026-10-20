@@ -1,0 +1,12 @@
+schema_version = "1.0.0"
+id = "custom_paint"
+version = "0.3.7"
+name = "Custom Paint"
+tagline = "Shared painter defaults with scene and layer overrides"
+maintainer = "Custom Paint"
+type = "add-on"
+blender_version_min = "5.2.0"
+license = ["SPDX:GPL-2.0-or-later"]
+tags = ["3D View", "Geometry Nodes", "Render"]
+[permissions]
+files = "Read and save project painter settings and presets"
