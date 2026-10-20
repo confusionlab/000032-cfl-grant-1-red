@@ -20,7 +20,8 @@ does not depend on the original drive letters:
 
 `node_modules`, `dist`, Python bytecode and `.git` internals are omitted because
 they can be regenerated. Git history is preserved separately in `repository.bundle`.
-Google Docs `.gdoc` files are pointers; the native documents remain in Drive.
+Google Docs `.gdoc` virtual pointers are not readable local binaries; the native
+documents remain in Drive and are listed separately in `native-documents.json`.
 The backup does not include browser profile data or unsaved browser controls.
 Use Studio's Save preset button to persist controls changed in the browser.
 

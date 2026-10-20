@@ -38,6 +38,14 @@ def hashes(path):
     return {"sha256": sha.hexdigest(), "md5": md5.hexdigest()}
 
 
+def read_chunks(path):
+    try:
+        with path.open("rb") as source:
+            yield from iter(lambda: source.read(CHUNK_BYTES), b"")
+    except OSError as error:
+        raise OSError(f"Cannot read backup input {path}: {error}") from error
+
+
 def safe_relative(name):
     p = PurePosixPath(name)
     if p.is_absolute() or any(x in {"", ".", ".."} or ":" in x or "\\" in x for x in p.parts):
@@ -47,14 +55,16 @@ def safe_relative(name):
 
 def pack(args):
     out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out.mkdir(parents=True, exist_ok=args.resume)
+    if (out / "manifest.json").exists():
+        raise ValueError("This backup is already finalized; choose a new output")
     stage = out / "staging"
-    stage.mkdir()
+    stage.mkdir(exist_ok=args.resume)
     manifest = {
         "schema": "custom-paint-backup/1", "createdUtc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "chunkBytes": CHUNK_BYTES, "excludedDirectoryNames": sorted(SKIP_DIRS),
         "exclusionReason": "Git history is in the separate Git bundle; dependencies, builds and bytecode are reproducible.",
-        "roots": {}, "files": [], "directories": [], "chunks": {}, "archives": [],
+        "roots": {}, "files": [], "directories": [], "chunks": {}, "archives": [], "cloudNativeFiles": [],
         "validation": {"build": "passed", "tests": "32 passed"},
     }
     blob_order = []
@@ -77,6 +87,10 @@ def pack(args):
             for name in sorted(files):
                 path = Path(parent) / name
                 rel = path.relative_to(root).as_posix()
+                if path.suffix.lower() in {".gdoc", ".gsheet", ".gslides"}:
+                    manifest["cloudNativeFiles"].append({"root": label, "path": rel,
+                        "reason": "Native Google document remains in Drive; virtual pointer is not readable as a local binary."})
+                    continue
                 if name.endswith(".pyc"):
                     skipped.append(f"{label}/{rel}")
                     continue
@@ -88,15 +102,16 @@ def pack(args):
                 chunks = []
                 sha = hashlib.sha256()
                 scan_text = path.suffix.lower() in {".py", ".ts", ".js", ".mjs", ".json", ".log", ".txt", ".md", ".ps1", ".html"}
-                with path.open("rb") as source:
-                    for chunk in iter(lambda: source.read(CHUNK_BYTES), b""):
+                for chunk in read_chunks(path):
                         if scan_text and SECRET_PATTERN.search(chunk):
                             raise ValueError(f"Potential credential content requires review: {label}/{rel}")
                         sha.update(chunk)
                         digest = hashlib.sha256(chunk).hexdigest()
                         chunks.append(digest)
                         if digest not in manifest["chunks"]:
-                            (stage / digest).write_bytes(chunk)
+                            staged = stage / digest
+                            if not staged.exists() or staged.stat().st_size != len(chunk) or hashlib.sha256(staged.read_bytes()).hexdigest() != digest:
+                                staged.write_bytes(chunk)
                             manifest["chunks"][digest] = {"bytes": len(chunk)}
                             blob_order.append(digest)
                 after = path.stat()
@@ -211,6 +226,7 @@ def main():
     c = commands.add_parser("pack")
     c.add_argument("--root", action="append", required=True, help="label=absolute-path (repeatable)")
     c.add_argument("--output", type=Path, required=True)
+    c.add_argument("--resume", action="store_true", help="Reuse verified staging chunks from an interrupted scan")
     c.set_defaults(run=pack)
     c = commands.add_parser("verify")
     c.add_argument("backup", type=Path)
