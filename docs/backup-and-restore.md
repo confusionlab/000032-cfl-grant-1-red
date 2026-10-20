@@ -25,8 +25,10 @@ documents remain in Drive and are listed separately in `native-documents.json`.
 The backup does not include browser profile data or unsaved browser controls.
 Use Studio's Save preset button to persist controls changed in the browser.
 
-Download `manifest.json`, `transport.json`, `project_backup.py`, all `data-*`
-files and `repository.bundle` from that folder into one directory. Files above
+Download the entire backup folder, including `manifest.json`, `transport.json`,
+`project_backup.py`, all `data-*` files and `repository.bundle`. Keep the
+`Pieces-01`, `Pieces-02` and `Pieces-03` subfolders; the helper locates their files
+automatically. Files above
 the connector's 100 MiB limit are split into pieces of at most 80 MiB.
 The `join` command reassembles them and verifies their SHA-256 checksums.
 `cloud-verification.json`

@@ -227,6 +227,12 @@ def join(args):
         with temporary.open("wb") as output:
             for part in record["parts"]:
                 source = root / str(safe_relative(part["name"]))
+                if not source.exists():
+                    # A downloaded Drive folder preserves Pieces-01/02/03.
+                    candidates = [p for p in root.rglob(source.name) if p.is_file()]
+                    if len(candidates) != 1:
+                        raise ValueError(f"Expected exactly one downloaded piece: {part['name']}")
+                    source = candidates[0]
                 part_sha, part_count = hashlib.sha256(), 0
                 for chunk in read_chunks(source):
                     part_sha.update(chunk)
