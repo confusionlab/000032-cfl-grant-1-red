@@ -11,3 +11,7 @@ Run pnpm build and pnpm test. Test asset integration after exporting public/shot
 Preserve originals and current artist edits; exporters run in isolated copies and
 must never save over source blend files. Keep generated/large/private assets out
 of Git, retain attribution, and do not push or deploy without user instructions.
+
+<!-- project-manager:publishing -->
+After completing a coding task, commit your changes and push to origin/main by default, unless the user explicitly requests another branch or workflow. Preserve unrelated changes. Never force-push. If committing or pushing is blocked, explain what remains unpublished.
+<!-- /project-manager:publishing -->
