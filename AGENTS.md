@@ -15,3 +15,10 @@ of Git, retain attribution, and do not push or deploy without user instructions.
 <!-- project-manager:publishing -->
 After completing a coding task, commit your changes and push to origin/main by default, unless the user explicitly requests another branch or workflow. Preserve unrelated changes. Never force-push. If committing or pushing is blocked, explain what remains unpublished.
 <!-- /project-manager:publishing -->
+
+For Blender/Cascadeur setup, including a new Windows PC, follow
+`docs/cascadeur-pc-setup.md` and `docs/cascadeur-scene-bridge.md`.
+Both required add-ons and the installer are in the repo. Preserve existing
+Cascadeur animation: use Open on an existing project; Export replaces it.
+Creative files and transfer data live in private Drive, not GitHub. Use the
+metadata relocation tool when moving the complete project between computers.
