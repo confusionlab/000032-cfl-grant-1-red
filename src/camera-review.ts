@@ -3,6 +3,17 @@ import * as T from 'three';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { PaintEngine } from './engine';
 import type { Settings, Shot } from './model';
+import { gpuInfo } from './gpu';
+
+const hardwareCapture = new URLSearchParams(location.search).get('capture') === 'hardware';
+const captureSink = 'http://127.0.0.1:5177';
+let device: ReturnType<typeof gpuInfo> | undefined;
+const completed: unknown[] = [];
+async function report(state: string, extra: Record<string, unknown> = {}) {
+  if (!hardwareCapture) return;
+  const response = await fetch(captureSink + '/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state, gpu: device, completed, ...extra }) });
+  if (!response.ok) throw new Error('Capture status could not be saved.');
+}
 
 interface CameraStill {
   id: string; scene: string; cameraName: string; frameRange: number[];
@@ -11,7 +22,7 @@ interface CameraStill {
   camera: { matrixWorld: number[]; projection: number[] }; settings: Settings;
 }
 const $ = <E extends HTMLElement>(s: string) => document.querySelector<E>(s)!;
-$('#app').innerHTML = `<main style="padding:24px;display:grid;gap:16px"><header><strong>Simple Blender · Camera approval stills</strong> <a href="/">Paint studio</a></header><p>Original meshes, cameras and lighting. Three.js paint with the original oil brush. Each camera segment has its own stroke preset. Full animation waits for approval.</p><select id="shot" aria-label="Camera segment"></select><div id="controls" style="display:flex;gap:16px;flex-wrap:wrap"></div><div><button id="paint" disabled>Render 4K still</button> <button id="all" disabled>Render all approval stills</button> <button id="save">Save camera presets</button></div><div id="status" role="status">Loading…</div><canvas id="canvas" style="width:100%;height:auto"></canvas></main>`;
+$('#app').innerHTML = `<main style="padding:24px;display:grid;gap:16px"><header><strong>Simple Blender · Camera approval stills</strong> <a href="/">Paint studio</a> · <a href="/camera-stills.html">View rendered stills</a></header><p>Original meshes, cameras and lighting. Three.js paint with the original oil brush. Each camera segment has its own stroke preset. Full animation waits for approval.</p><div id="device"></div><select id="shot" aria-label="Camera segment"></select><div id="controls" style="display:flex;gap:16px;flex-wrap:wrap"></div><div><button id="paint" disabled>Render 4K still</button> <button id="all" disabled>Render all approval stills</button> <button id="save">Save camera presets</button></div><div id="status" role="status">Loading…</div><canvas id="canvas" style="width:100%;height:auto"></canvas></main>`;
 let engine: PaintEngine, base: Shot, shots: CameraStill[];
 const exr = new EXRLoader().setDataType(T.HalfFloatType);
 const status = (s: string) => $('#status').textContent = s;
@@ -30,6 +41,7 @@ function controls() {
   status(`${s.scene} · ${s.cameraName} · frames ${s.frameRange.join('–')} · representative frame ${s.frame}`);
 }
 async function paint(s: CameraStill) {
+  const started = performance.now();
   status(`Painting ${s.id} · frame ${s.frame}…`);
   const response = await fetch('/camera-review/' + s.geometry);
   if (!response.ok) throw new Error('Missing geometry ' + s.geometry);
@@ -43,10 +55,13 @@ async function paint(s: CameraStill) {
     engine.updateLayer(layer.name, settings);
   }
   const png = await engine.exportPng(3840, 16, false, (done, total) => status(`Painting ${s.id} · sample ${done}/${total}`));
-  const saved = await fetch(`http://127.0.0.1:5174/preview/${s.id}-${s.frame}.png`, { method: 'POST', body: png });
+  const destination = hardwareCapture ? `${captureSink}/stills/${s.id}.png` : `http://127.0.0.1:5174/preview/${s.id}-${s.frame}.png`;
+  const saved = await fetch(destination, { method: 'POST', body: png });
   if (!saved.ok) throw new Error('Could not save still: ' + await saved.text());
   status(`Saved ${s.id} · ${engine.canvas.width} × ${engine.canvas.height}`);
-  return { id: s.id, frame: s.frame, width: engine.canvas.width, height: engine.canvas.height, settings: s.settings };
+  const result = { id: s.id, frame: s.frame, width: engine.canvas.width, height: engine.canvas.height, settings: s.settings, seconds: (performance.now() - started) / 1000 };
+  if (hardwareCapture) { completed.push(result); await report('rendering'); }
+  return result;
 }
 async function run(all: boolean) {
   for (const id of ['#paint', '#all', '#shot', '#controls input']) document.querySelectorAll(id).forEach(e => e.setAttribute('disabled', ''));
@@ -69,11 +84,19 @@ async function start() {
     if (!shots.length) throw new Error('No camera segments exported.');
     base.resolution = shots[0].resolution; base.camera = { ...base.camera, ...shots[0].camera };
     base.post = { embossStrength: 0, embossDirection: 0, aberration: 0, noise: 0, chromaNoise: 0 };
-    engine = new PaintEngine($<HTMLCanvasElement>('#canvas'), base); await engine.load(status); engine.playing = false;
+    engine = new PaintEngine($<HTMLCanvasElement>('#canvas'), base);
+    device = gpuInfo(engine.renderer.getContext());
+    $('#device').textContent = 'GPU: ' + device.renderer;
+    await report('initializing');
+    if (hardwareCapture && !device.hardware) throw new Error('Hardware capture refused: ' + device.renderer);
+    const requiredGpu = new URLSearchParams(location.search).get('gpu');
+    if (hardwareCapture && requiredGpu && !device.renderer.toLowerCase().includes(requiredGpu.toLowerCase())) throw new Error(`Required GPU ${requiredGpu}, received ${device.renderer}`);
+    await engine.load(status); engine.playing = false;
     $<HTMLSelectElement>('#shot').innerHTML = shots.map((s, i) => `<option value="${i}">${s.id} · ${s.cameraName} · ${s.frameRange.join('–')}</option>`).join('');
     controls(); $('#paint').removeAttribute('disabled'); $('#all').removeAttribute('disabled');
     Object.assign(window, { cameraReview: { paint, shots, engine, renderAll: () => run(true) } });
-    if (new URLSearchParams(location.search).get('capture') === '1') await run(true);
-  } catch (e) { status(String(e)); console.error(e); }
+    if (hardwareCapture) { await run(true); await report('complete'); }
+    else if (new URLSearchParams(location.search).get('capture') === '1') await run(true);
+  } catch (e) { status(String(e)); console.error(e); await report('error', { error: String(e) }); }
 }
 void start();
