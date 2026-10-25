@@ -18,7 +18,8 @@ After completing a coding task, commit your changes and push to origin/main by d
 
 For the current Blender/Cascadeur setup, follow
 `docs/cascadeur-official-bridge.md`: Kiha reverted the installed bridge to
-unmodified upstream 1.1.0 and disabled the custom scene companion on 2026-10-26.
+unmodified upstream 1.2.0 from `nemethar/cascadeur-bridge` and disabled the custom
+scene companion on 2026-10-26.
 Do not silently reinstall the custom workflow. Its historical setup is in
 `docs/cascadeur-pc-setup.md` and `docs/cascadeur-scene-bridge.md`.
 The historical custom add-ons and installer remain in the repo for recovery.

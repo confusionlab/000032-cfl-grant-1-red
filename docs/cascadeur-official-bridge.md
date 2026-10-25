@@ -1,19 +1,25 @@
-# Current Blender–Cascadeur bridge: upstream 1.1.0
+# Current Blender–Cascadeur bridge: upstream 1.2.0
 
 On 2026-10-26 Kiha requested reverting the installed custom workflow to the
-unmodified upstream **Cascadeur Bridge for Blender 1.1.0**, by Aron Nemeth:
-<https://github.com/arcsikex/cascadeur_bridge/releases/tag/1.1.0>.
-The release asset is `cascadeur_bridge.zip`. This is the upstream third-party
+unmodified upstream **Cascadeur Bridge for Blender 1.2.0**, by Aron Nemeth:
+<https://github.com/nemethar/cascadeur-bridge/releases/tag/1.2.0>.
+Use the maintained `nemethar/cascadeur-bridge` repository, not the older
+`arcsikex/cascadeur_bridge` repository. The release asset is
+`cascadeur_bridge-1.2.0.zip`. This is the upstream third-party
 bridge, not a claim that it is maintained by the Cascadeur application vendor.
 
 ## Active Windows setup
 
-- Blender 5.2.2 LTS: upstream `cascadeur_bridge` 1.1.0 enabled.
+- Blender 5.2.2 LTS: upstream extension
+  `bl_ext.user_default.cascadeur_bridge` 1.2.0 enabled. Its release requires
+  Blender 4.4+ and Cascadeur 2026.2+.
 - Use the standard **CSC Bridge** sidebar panel and its model/scene/animation
   transfer controls. The custom Simple Blender scene buttons are disabled.
 - The custom `cascadeur_scene_bridge` companion is removed from the active
   add-ons directory and retained in the restore backup.
-- Both sides use the upstream release's port 48152 and matching native scripts.
+- Both sides use the upstream release's port 53145 and matching native scripts
+  under `resources/scripts/python/scripts/blender_bridge` in Cascadeur.
+  Legacy bridge scripts under `commands/externals` have been archived.
 - The configured executable remains the writable Cascadeur 2026.2.3 copy at
   `%LOCALAPPDATA%\Programs\Cascadeur-Scene-Bridge-2026.2.3\cascadeur.exe`.
   Its folder name is historical; its active bridge scripts are now upstream.
@@ -25,14 +31,20 @@ preferences, both custom add-ons, and prior native command files. Custom
 `bridge_workflow.py` and `cascadeur_scene.py` commands were moved out of the
 active native commands directory. Installed upstream Python files must remain
 unmodified; do not overlay the repository's patched add-on snapshot onto them.
+The earlier legacy upstream 1.1.0 installation was replaced with the maintained
+1.2.0 extension. Its preferences and legacy files are backed up separately in
+`cascadeur-official-restore-backups/20261026-081605/`.
 
 ## Setup on another computer
 
 Download the upstream release above. Back up the current Blender preferences,
 bridge add-ons, and Cascadeur native bridge scripts first. Finish or cancel
 pending bridge transfers before replacing the add-on. Disable the custom scene
-companion, install and enable the upstream ZIP, set the Cascadeur executable,
-then use its **Install Requirements** button to install matching native scripts.
+companion and legacy add-on, install the upstream ZIP as a Blender extension,
+set the Cascadeur executable, then use **Install Automatically** under Cascadeur
+Setup to install matching native scripts. The manual instructions copy
+`csc_files/blender_bridge` into Cascadeur's `resources/scripts/python/scripts`
+directory and require restarting Cascadeur.
 Choose a writable application copy if Program Files permissions prevent that.
 
 Do not run `tools/install_cascadeur_bridge.py` for this setup: it reinstalls the
@@ -49,15 +61,15 @@ transfer options intentionally; test character transfers in copies first.
 
 Verified on Windows with Blender 5.2.2 LTS and Cascadeur 2026.2.3:
 
-- Unmodified upstream add-on registration in a separate background Blender.
-- Live Blender enablement, saved preferences, and disabled companion.
+- Live extension installation and enablement, saved preferences, and disabled
+  companion and legacy add-on. All installed Python files and native scripts
+  match the unmodified 1.2.0 release.
 - The open artist file's object/action/scene identities and unsaved state were
   unchanged during installation; no creative source file was saved.
 - A disposable animated cube exported through upstream Blender code, imported
   through upstream Cascadeur commands, exported back, and imported in a separate
   background Blender process.
 
-An immediate return request after native import timed out. A separate retry
-after the application settled succeeded. This verifies basic transport, not a
+The 1.2.0 native import and return both succeeded, with four seconds allowed for
+Cascadeur to settle between requests. This verifies basic transport, not a
 complete rigged-character round trip or a fix for Cascadeur playback performance.
-Upstream's release documentation targets older Blender/Cascadeur versions.
