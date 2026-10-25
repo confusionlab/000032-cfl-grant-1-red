@@ -30,6 +30,7 @@ export default defineConfig({
       input: {
         studio: resolve("index.html"),
         animation: resolve("animation.html"),
+        cameraReview: resolve("camera-review.html"),
         oilLab: resolve("oil-lab.html"),
         calibration: resolve("calibration.html"),
         postCalibration: resolve("post-calibration.html"),
