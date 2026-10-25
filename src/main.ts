@@ -504,7 +504,10 @@ async function start() {
     const graphics=engine.graphicsInfo();$('.badge').textContent=/SwiftShader|llvmpipe|softpipe|software|Basic Render/i.test(graphics)?'SOFTWARE / WEBGL2':'GPU / WEBGL2';$('.badge').title=graphics;
     $('#paint-canvas').addEventListener('webglcontextlost',()=>{$('#stage-note').textContent='Graphics context lost. Waiting for Chrome to restore the renderer.';});
     $('#paint-canvas').addEventListener('webglcontextrestored',()=>{$('#stage-note').textContent='Graphics restored · rebuilding paint buffers…';});
-    const originalDemo=new URLSearchParams(location.search).get('checkpoint')==='original-demo';if(originalDemo)engine.renderMode='source';
+    const startupParams = new URLSearchParams(location.search);
+    const originalDemo = startupParams.get('checkpoint') === 'original-demo'
+      || (!startupParams.has('checkpoint') && !startupParams.has('diagnostic'));
+    if(originalDemo)engine.renderMode='source';
     drawLayers();
     drawControls();
 
@@ -512,12 +515,18 @@ async function start() {
       $("#load-message").textContent = message;
     });
     animation=installAnimationStudio(engine,{profile:animationProfile,message:()=>{},invalidate:invalidateExport,flush:()=>{window.clearTimeout(editTimer);apply();},layout:()=>{invalidateExport();$('#canvas-wrap').style.aspectRatio=String(engine.aspect);},preset:()=>({global,scene:sceneOverrides,layers:overrides,post:shot.post})});
+    if (originalDemo) {
+      $('#load-message').textContent = 'Opening Original-demo paint…';
+      await animation.enter();
+      if (!animation.active || animation.selected?.appearance !== 'original-demo/1' || !engine.sequenceActive)
+        throw new Error('Original-demo paint could not load. ' + $('#stage-note').textContent);
+    }
     $("#loading").classList.add("hidden");
     for (const id of ["#import", "#save-settings", "#export"])
       $<HTMLButtonElement>(id).disabled = false;
     $("#canvas-wrap").style.aspectRatio = String(engine.aspect);
 
-    refreshClips();
+    if (!animation.active) refreshClips();
     if(new URLSearchParams(location.search).get('diagnostic')==='visibility'){
       engine.setVisibilityDiagnostic();$("#stage-note").textContent='Visibility diagnostic: random colors identify strokes. No lighting or relief.';
     }
@@ -525,7 +534,6 @@ async function start() {
       engine.setVisibilityDiagnostic(2);$("#stage-note").textContent='Pigment diagnostic: refracted source color, without oil tint or relief.';
     }
     engine.requestRender();
-    if(originalDemo)void animation.enter();
 
     engine.onFrame(() => {
       $("#generation").textContent =

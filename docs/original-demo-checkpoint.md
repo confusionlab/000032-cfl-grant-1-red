@@ -2,7 +2,16 @@
 
 S020 preserves the accepted White World/S013 appearance and S015 video. The oil-physics research remains archived. Dance and Kiss use a separate original-demo/1 renderer and independent settings banks. This browser work does not replace the installed Blender add-on or save the artist's blend file.
 
-Open http://127.0.0.1:5173/?checkpoint=original-demo in Chrome, or choose **Blender animation** in Studio. Select **Dance** or **Kiss**. The frame field uses the original Blender frame numbers. Previous/next, timeline seeking and Play load the evaluated source animation. **Load animation** accepts a folder containing animation.json or original.json and its assets. Imports without original-demo profiles use the established Studio renderer.
+Open Studio in Chrome: **Original-demo paint is the default**, starting with Dance.
+`?scene=hug` starts with Kiss; `?checkpoint=original-demo` remains supported.
+`?checkpoint=white-world` opens the White World baseline explicitly. You can
+also switch through the Input menu. The frame field uses the original Blender
+frame numbers. Previous/next, timeline seeking and Play load the evaluated source
+animation. **Load animation** accepts a folder containing animation.json or
+original.json and its assets. Imports without original-demo profiles use the
+established Studio renderer. This startup default selects the original demo
+scene library; it does not convert the separate Simple Blender camera exports
+to the Original-demo renderer.
 
 Paused original-demo viewports progressively accumulate 32 samples. Shape or color edits restart accumulation; the footer shows progress. Animation displays one fresh preview per source pose rather than finishing 32 samples before moving on. This affects preview noise, not the stroke density or exported motion.
 

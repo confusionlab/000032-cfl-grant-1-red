@@ -13,6 +13,12 @@ runtime on this computer, or Node from PATH. First-time setup: `pnpm install`.
 Use a hardware-accelerated WebGL2 browser. Large assets are restored separately
 from the private Drive backup; they are not served by GitHub.
 
+Studio opens in **Original-demo paint** by default, using Dance. Use `?scene=hug`
+to start with Kiss. Both require the original animation cache in addition to
+`public/shot`. For the White World baseline, open `/?checkpoint=white-world` or
+choose **Blender shot buffers** in the Input menu. Diagnostic URLs keep their
+explicit baseline behavior.
+
 For direct iPhone access over Tailscale on Windows, see the reusable
 [PC-wide development setup](docs/windows-tailnet-development.md). It provides
 a one-time persistent firewall rule and a launcher usable across Vite projects.
