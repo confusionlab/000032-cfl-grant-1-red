@@ -73,3 +73,9 @@ Verified on Windows with Blender 5.2.2 LTS and Cascadeur 2026.2.3:
 The 1.2.0 native import and return both succeeded, with four seconds allowed for
 Cascadeur to settle between requests. This verifies basic transport, not a
 complete rigged-character round trip or a fix for Cascadeur playback performance.
+
+The later [real-character validation](cascadeur-roundtrip-validation.md) passed
+the direct Red/Black FBX and Import Action path, including an edited native
+pose and repeated imports. It also found the required return-offset setting
+and a memory/history blocker in the additional Quick Rig/AutoPosing test.
+The complete rigged-animation workflow is not yet qualified.
