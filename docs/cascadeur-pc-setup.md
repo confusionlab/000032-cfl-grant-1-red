@@ -1,5 +1,10 @@
 # Set up the Blender ↔ Cascadeur scene bridge on this PC
 
+> Historical custom workflow. Kiha switched the active Windows installation to
+> unmodified upstream Bridge 1.1.0 on 2026-10-26. Follow
+> [the current upstream setup](cascadeur-official-bridge.md) instead. Do not run
+> this custom installer unless Kiha requests restoring the custom workflow.
+
 This is the agent runbook. Everything needed to install the bridge is in this
 repository, including the locally patched base dependency. Read this file and
 [the workflow](cascadeur-scene-bridge.md), then carry out setup and verification.

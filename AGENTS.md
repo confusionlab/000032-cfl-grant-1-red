@@ -16,10 +16,14 @@ of Git, retain attribution, and do not push or deploy without user instructions.
 After completing a coding task, commit your changes and push to origin/main by default, unless the user explicitly requests another branch or workflow. Preserve unrelated changes. Never force-push. If committing or pushing is blocked, explain what remains unpublished.
 <!-- /project-manager:publishing -->
 
-For Blender/Cascadeur setup, including a new Windows PC, follow
+For the current Blender/Cascadeur setup, follow
+`docs/cascadeur-official-bridge.md`: Kiha reverted the installed bridge to
+unmodified upstream 1.1.0 and disabled the custom scene companion on 2026-10-26.
+Do not silently reinstall the custom workflow. Its historical setup is in
 `docs/cascadeur-pc-setup.md` and `docs/cascadeur-scene-bridge.md`.
-Both required add-ons and the installer are in the repo. Preserve existing
-Cascadeur animation: use Open on an existing project; Export replaces it.
+The historical custom add-ons and installer remain in the repo for recovery.
+Preserve existing Cascadeur animation: open existing projects without exporting
+over them to test setup.
 Creative files and transfer data live in private Drive, not GitHub. Use the
 metadata relocation tool when moving the complete project between computers.
 

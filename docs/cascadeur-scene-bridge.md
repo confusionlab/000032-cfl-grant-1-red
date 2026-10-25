@@ -1,5 +1,8 @@
 # Cascadeur Scene Bridge
 
+> Archived custom workflow; disabled in the active Windows installation at
+> Kiha's request on 2026-10-26. See [the current upstream setup](cascadeur-official-bridge.md).
+
 Blender sidebar → **Simple Blender → Cascadeur**.
 
 - **Export** sends the current scene's skinned characters and perspective cameras together, creates their
