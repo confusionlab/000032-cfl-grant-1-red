@@ -9,6 +9,12 @@ Blender sidebar → **Simple Blender → Cascadeur**.
   current edits, and replaces pose keys in the existing Blender timeline actions.
   It does not add characters, NLA strips, or alternate actions. A character with
   no action receives its first timeline action.
+  Hidden Cascadeur tracks are temporarily included in the return FBX, then their
+  visibility is restored. Hiding Black while working on Red no longer causes a
+  missing-skeleton error. Long shots can take several minutes to evaluate and
+  write all pose keys; the buttons stay disabled until the transfer completes.
+  Pose keys are written in bulk per curve to avoid repeated scene evaluation
+  for every key. Existing action identities and out-of-range keys are retained.
 - **Open** beside a scene opens its existing `.casc` without exporting Blender
   motion or importing animation.
 - **Export All Scenes** prepares every scene containing skinned characters,

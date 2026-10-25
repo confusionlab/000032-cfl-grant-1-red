@@ -98,7 +98,15 @@ class CascadeurHandler:
         if platform.system() == "Darwin":
             subprocess.Popen(["/usr/bin/open", "-a", self.app_bundle_path])
         else:
-            subprocess.Popen([self.executable_path], cwd=os.path.dirname(self.executable_path))
+            launcher = subprocess.Popen([self.executable_path], cwd=os.path.dirname(self.executable_path))
+            # A running Windows instance receives this launch over IPC. Wait for
+            # its forwarding process before sending the script in a second one.
+            # Otherwise the activation request can swallow the script request.
+            if platform.system() == 'Windows':
+                try:
+                    launcher.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass  # This is the actual application on a cold start.
 
     def execute_csc_command(self, command: str) -> None:
         """

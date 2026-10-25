@@ -130,26 +130,46 @@ def apply_return(scene, metadata, actual_path):
                 touched.add(action)
             else:
                 touched.add(action)
+            # Create the channels/slot once. Calling keyframe_insert per sample
+            # repeatedly evaluates a large production scene and looks hung.
+            first_frame, first_values = frames[0]
+            for name, channels in first_values.items():
+                bone = rig.pose.bones[name]
+                for channel, value in channels.items():
+                    setattr(bone, channel, value)
+                    bone.keyframe_insert(channel, frame=first_frame, group=name)
             # Replace pose channels only inside the transfer interval. Preserve other keys.
             paths = {p.path_from_id(channel) for p in rig.pose.bones
                      for channel in ('location', 'rotation_quaternion', 'rotation_euler', 'rotation_axis_angle', 'scale')}
-            for curve in _curves(action, rig):
+            curves = _curves(action, rig)
+            for curve in curves:
                 if curve.data_path in paths:
-                    for point in reversed(list(curve.keyframe_points)):
-                        if start <= point.co.x <= end:
-                            curve.keyframe_points.remove(point, fast=True)
-                    curve.update()
-            for frame, values in frames:
-                for name, channels in values.items():
-                    bone = rig.pose.bones[name]
-                    for channel, value in channels.items():
-                        setattr(bone, channel, value)
-                        bone.keyframe_insert(channel, frame=frame, group=name)
-            for curve in _curves(action, rig):
+                    if all(start <= point.co.x <= end for point in curve.keyframe_points):
+                        curve.keyframe_points.clear()
+                    else:
+                        for point in reversed(list(curve.keyframe_points)):
+                            if start <= point.co.x <= end:
+                                curve.keyframe_points.remove(point, fast=True)
+            by_channel = {(c.data_path, c.array_index): c for c in curves}
+            for name, channels in first_values.items():
+                bone = rig.pose.bones[name]
+                for channel, value in channels.items():
+                    for component in range(len(value)):
+                        curve = by_channel[(bone.path_from_id(channel), component)]
+                        points = curve.keyframe_points
+                        retained = len(points)
+                        coordinates = np.empty((retained + len(frames), 2), dtype=np.float32)
+                        if retained:
+                            points.foreach_get('co', coordinates[:retained].reshape(-1))
+                        coordinates[retained:] = [(frame, values[name][channel][component])
+                                                  for frame, values in frames]
+                        points.add(len(frames))
+                        points.foreach_set('co', coordinates.reshape(-1))
+                        for index in range(retained, len(points)):
+                            points[index].interpolation = 'LINEAR'
+                        curve.update()
+            for curve in curves:
                 if curve.data_path in paths:
-                    for point in curve.keyframe_points:
-                        if start <= point.co.x <= end:
-                            point.interpolation = 'LINEAR'
                     curve.update()
         return {'characters': len(plans), 'backup': str(backup_path) if actions else None}
     finally:

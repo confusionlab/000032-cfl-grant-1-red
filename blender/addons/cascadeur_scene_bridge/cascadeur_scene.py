@@ -58,6 +58,32 @@ def _save(target, path):
         raise RuntimeError('Cascadeur did not save its scene file.')
 
 
+def _export_return(target, path):
+    """Native FBX export omits hidden tracks, even for export_all_objects."""
+    ds = target.domain_scene()
+    hidden = [key for key, layer in ds.layers_viewer().layers_map().items()
+              if not layer.is_visible]
+
+    def visibility(model, value):
+        for key in hidden:
+            model.layers_editor().set_visible_for_layer(value, key)
+
+    try:
+        if hidden and not ds.modify('Bridge: include hidden characters',
+                                    lambda model, *args: visibility(model, True)):
+            raise RuntimeError('Could not include hidden tracks in the return export.')
+        loader = _loader(target)
+        settings = csc.fbx.FbxSettings()
+        settings.bake_animation = True
+        settings.apply_euler_filter = False
+        loader.set_settings(settings)
+        loader.export_all_objects(str(path))
+    finally:
+        if hidden and not ds.modify('Bridge: restore character visibility',
+                                    lambda model, *args: visibility(model, False)):
+            raise RuntimeError('Could not restore track visibility after the return export.')
+
+
 def _seed_settings(source, output, fps):
     """Set FPS in a generated EMPTY project, preserving native ZIP payloads.
 
@@ -521,12 +547,7 @@ def dispatch(request, progress):
         raise ValueError('Unknown scene bridge operation')
     _save(target, metadata['working_file'])
     path = Path(metadata['transfer']) / 'return.fbx'
-    loader = _loader(target)
-    settings = csc.fbx.FbxSettings()
-    settings.bake_animation = True
-    settings.apply_euler_filter = False
-    loader.set_settings(settings)
-    loader.export_all_objects(str(path))
+    _export_return(target, path)
     if not path.is_file() or not path.stat().st_size:
         raise RuntimeError('Cascadeur did not produce the return animation.')
     return {'status': 'success', 'file': str(path), 'metadata': metadata}

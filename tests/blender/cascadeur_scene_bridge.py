@@ -62,10 +62,19 @@ elif MODE.startswith('verify'):
         scene.frame_set(frame)
         poses[frame] = {rig.name: {p.name: p.matrix.copy() for p in rig.pose.bones} for rig in rigs}
     results = []
+    def outside_keys():
+        keys = {(rig.name, curve.data_path, curve.array_index):
+                [(tuple(point.co), point.interpolation) for point in curve.keyframe_points
+                 if not scene.frame_start <= point.co.x <= scene.frame_end]
+                for rig in rigs for curve in _curves(rig.animation_data.action, rig)}
+        return {key: points for key, points in keys.items() if points}
+    preserved_keys = outside_keys()
+    assert any(preserved_keys.values()), 'Fixture must exercise keys outside the return interval'
     for _ in range(2):
         results.append(apply_return(scene, metadata, response['file']))
         assert [rig.animation_data.action for rig in rigs] == actions
         assert all(len(getattr(bpy.data, key)) == count for key, count in counts.items())
+        assert outside_keys() == preserved_keys
         errors = []
         for frame in range(scene.frame_start, scene.frame_end+1):
             scene.frame_set(frame)
