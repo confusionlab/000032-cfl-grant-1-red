@@ -60,12 +60,16 @@ class WindowsLaunchTest(unittest.TestCase):
                      'subprocess': SimpleNamespace(Popen=popen, TimeoutExpired=subprocess.TimeoutExpired),
                      'os': __import__('os')}
         exec(compile(ast.Module(body=[start], type_ignores=[]), '<start>', 'exec'), namespace)
-        handler = SimpleNamespace(executable_path='cascadeur.exe')
+        handler = SimpleNamespace(executable_path='cascadeur.exe', _windows_running=lambda: False)
         namespace['start_cascadeur'](handler)
         process.wait.assert_called_once_with(timeout=10)
         process.wait.side_effect = subprocess.TimeoutExpired('cascadeur.exe', 10)
         namespace['start_cascadeur'](handler)  # A cold application stays alive.
         process.kill.assert_not_called()
+        popen.reset_mock()
+        handler._windows_running = lambda: True
+        namespace['start_cascadeur'](handler)
+        popen.assert_not_called()
 
 
 if __name__ == '__main__':

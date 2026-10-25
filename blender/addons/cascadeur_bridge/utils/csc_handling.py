@@ -1,6 +1,7 @@
 import subprocess
 import platform
 import os
+import json
 
 from . import file_handling
 import bpy
@@ -23,6 +24,23 @@ def get_default_csc_exe_path() -> str:
 
 
 class CascadeurHandler:
+    def _windows_running(self):
+        """Match the configured executable, not another installed Cascadeur."""
+        try:
+            probe = subprocess.run(
+                ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                 'Get-Process cascadeur -ErrorAction SilentlyContinue | '
+                 'Select-Object -ExpandProperty Path | ConvertTo-Json -Compress'],
+                capture_output=True, text=True, timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+            paths = json.loads(probe.stdout) if probe.stdout.strip() else []
+            if isinstance(paths, str):
+                paths = [paths]
+            expected = os.path.normcase(os.path.realpath(self.executable_path))
+            return any(path and os.path.normcase(os.path.realpath(path)) == expected for path in paths)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return False
+
     @property
     def csc_exe_path_addon_preference(self) -> str:
         """
@@ -95,6 +113,8 @@ class CascadeurHandler:
 
         :return: None
         """
+        if platform.system() == 'Windows' and self._windows_running():
+            return  # Re-launching the open app can bring up Home and lose the script request.
         if platform.system() == "Darwin":
             subprocess.Popen(["/usr/bin/open", "-a", self.app_bundle_path])
         else:
