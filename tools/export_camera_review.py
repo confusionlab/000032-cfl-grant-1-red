@@ -7,6 +7,9 @@ Run: blender -b --python-exit-code 1 --python tools/export_camera_review.py --
 import argparse
 import json
 import sys
+import os
+import time
+import re
 from pathlib import Path
 
 import bpy
@@ -15,13 +18,38 @@ import numpy as np
 p = argparse.ArgumentParser()
 p.add_argument('--source', required=True)
 p.add_argument('--output', required=True)
+p.add_argument('--marks-only', action='store_true')
+p.add_argument('--presets', help='Saved custom-paint-camera-presets/2 JSON, matched by source anchor')
 a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
 out = Path(a.output).resolve()
 out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.open_mainfile(filepath=str(Path(a.source).resolve()), load_ui=False, use_scripts=False)
 sys.path.insert(0, str(Path(__file__).parent))
 from render_context import use_render_branches
+from camera_marks import discover_scene_marks
 use_render_branches(bpy)
+
+plans = []
+for scene in bpy.data.scenes:
+    if scene.name.startswith('SH') and scene.camera:
+        bpy.context.window.scene = scene
+        marks = discover_scene_marks(scene, bpy.context.evaluated_depsgraph_get())
+        plans.append((scene, marks))
+mark_manifest = {'schema': 'custom-paint-camera-marks/1', 'source': a.source,
+                 'scenes': [{'scene': scene.name, 'marks': marks} for scene, marks in plans]}
+(out / 'marks.json').write_text(json.dumps(mark_manifest, indent=2), encoding='utf-8')
+print('CAMERA_MARKS', [(scene.name, len(marks)) for scene, marks in plans], flush=True)
+if a.marks_only:
+    sys.exit(0)
+presets = []
+if a.presets:
+    bank = json.loads(Path(a.presets).read_text(encoding='utf-8'))
+    if bank.get('schema') != 'custom-paint-camera-presets/2':
+        raise ValueError('Source-anchored camera preset schema /2 is required.')
+    presets = bank['marks']
+export_id = time.strftime('%Y%m%d-%H%M%S') + '-' + str(os.getpid())
+input_dir = out / 'inputs' / export_id
+input_dir.mkdir(parents=True)
 
 # Realize procedural crowds in this process only. Source graphs stay untouched.
 for obj in bpy.data.objects:
@@ -60,23 +88,17 @@ if edit and edit.sequence_editor:
             manifest['edit'].append({'scene': strip.scene.name, 'start': strip.frame_final_start,
                                      'endExclusive': strip.frame_final_end, 'offset': strip.frame_offset_start})
 
-for scene in bpy.data.scenes:
-    if not scene.name.startswith('SH') or not scene.camera:
-        continue
+for scene, marks in plans:
     bpy.context.window.scene = scene
-    initial = scene.camera
-    markers = sorted([m for m in scene.timeline_markers if m.camera], key=lambda m: m.frame)
-    cuts = sorted(set([scene.frame_start] + [m.frame for m in markers
-                                           if scene.frame_start < m.frame <= scene.frame_end]))
-    for index, start in enumerate(cuts):
-        end = cuts[index + 1] - 1 if index + 1 < len(cuts) else scene.frame_end
-        camera = next((m.camera for m in reversed(markers) if m.frame <= start), initial)
+    for mark in marks:
+        start, end = mark['frameRange']
+        camera = scene.objects[mark['camera']]
         sample = (start + end) // 2
         scene.frame_set(sample)
         scene.camera = camera
         bpy.context.view_layer.update()
         dg = bpy.context.evaluated_depsgraph_get()
-        key = f'{scene.name}-{index + 1:02d}'
+        key = re.sub('[^A-Za-z0-9_-]+', '-', scene.name) + '-' + mark['markId']
         scene.render.resolution_percentage = 100
         scene.render.use_border = scene.render.use_crop_to_border = False
         scene.render.use_compositing = scene.render.use_sequencer = False
@@ -130,23 +152,36 @@ for scene in bpy.data.scenes:
             obj.to_mesh_clear()
         if not chunks:
             raise RuntimeError(f'No visible geometry: {key}')
-        np.concatenate(chunks).tofile(out / f'{key}.bin')
+        np.concatenate(chunks).tofile(input_dir / f'{key}.bin')
         height = max([h['height'] for h in hero_heights] or [.3])
         # Wider, longer strokes for close framing; density also drops in closeups.
         scale = max(.55, min(2.8, height / .4))
         settings = {'Min Stroke Width': .55 * scale, 'Max Stroke Width': 2.6 * scale,
                     'Min Stroke Length': .35 * scale, 'Max Stroke Length': 1.5 * scale,
                     'Render Density': 9 if height > .8 else 11}
+        matches = [entry for entry in presets if entry.get('markId') == mark['markId']]
+        if not matches:
+            matches = [entry for entry in presets if set(entry.get('anchorIds', [])) & set(mark['anchorIds'])]
+        if len(matches) > 1:
+            raise ValueError(f'Ambiguous saved styles for {mark["markId"]}; review the split marks.')
+        if matches:
+            override = matches[0]['settings']
+            if set(override) != set(settings) or any(type(v) not in (int, float) or not np.isfinite(v) or not 0 < v <= (20 if k == 'Render Density' else 100) for k, v in override.items()):
+                raise ValueError('Invalid camera stroke settings.')
+            if override['Min Stroke Width'] > override['Max Stroke Width'] or override['Min Stroke Length'] > override['Max Stroke Length']:
+                raise ValueError('Camera stroke minimum exceeds maximum.')
+            settings.update(override)
         record = {'id': key, 'scene': scene.name, 'cameraName': camera.name, 'frameRange': [start, end],
                   'frame': sample, 'fps': scene.render.fps / scene.render.fps_base,
-                  'resolution': [scene.render.resolution_x, scene.render.resolution_y], 'geometry': f'{key}.bin',
-                  'lighting': f'{key}.exr', 'parts': parts, 'camera': {'matrixWorld': flat(camera.matrix_world),
-                  'projection': flat(projection)}, 'heroHeights': hero_heights, 'settings': settings}
+                  'resolution': [scene.render.resolution_x, scene.render.resolution_y], 'geometry': f'inputs/{export_id}/{key}.bin',
+                  'lighting': f'inputs/{export_id}/{key}.exr', 'parts': parts, 'camera': {'matrixWorld': flat(camera.matrix_world),
+                  'projection': flat(projection)}, 'heroHeights': hero_heights, 'settings': settings, 'parameterMark': mark}
         manifest['shots'].append(record)
-        (out / 'review.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
         image = out / record['lighting']
         if not image.exists():
             scene.render.filepath = str(image)
             bpy.ops.render.render(write_still=True)
         print('CAMERA_REVIEW', key, sample, offset, flush=True)
+(out / 'review.json.tmp').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+(out / 'review.json.tmp').replace(out / 'review.json')
 print('CAMERA_REVIEW_COMPLETE', flush=True)

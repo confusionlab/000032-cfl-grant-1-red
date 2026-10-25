@@ -26,25 +26,66 @@ It never starts animation rendering or encoding.
 For viewing completed output on a phone, use `/camera-stills.html` rather than
 the renderer interface. The phone gallery only loads saved PNGs.
 
-The exporter discovers `SH*` scenes and camera-bound timeline markers, including
-returns to a previous camera. It samples the middle of each segment and proposes
-stroke sizes from the projected character height. These are initial presets for
-visual review, not approved settings. Camera movement or stepped transform keys
-within one segment can require additional frames and tuning before final video
-rendering. Camera markers alone do not prove all framing changes are covered.
+The exporter discovers `SH*` scenes, camera-bound timeline markers, and hard
+camera jumps caused by Constant interpolation. This includes the camera's
+parents, constraint targets, driver target IDs, and camera data such as the lens.
+The previous key's Constant interpolation holds its value until the **next**
+keyframe; that next keyframe is the cut. Multiple axes and lens changes at the
+same frame become one parameter mark. Inactive cameras, unchanged held values,
+and equivalent rotations do not produce extra marks. Each candidate is checked
+against the evaluated camera transform and projection. Smooth movement alone
+does not create a cut. NLA strip offsets, scales and repetitions are mapped to
+scene time; animated strip time and reversed strips require baking and produce
+an explicit error rather than guessed timing.
+
+It samples the middle of each resulting segment and proposes stroke sizes from
+the projected character height. These are initial presets for visual review,
+not approved settings. Additional frames can still be useful for continuous
+camera movement within a segment. Subframe cuts are recorded at their exact
+source time and start a rendered style at the first integer frame after the cut.
 
 Geometry Nodes crowds are realized only in the isolated process. Meshes and
 normals are evaluated at render detail; Blender supplies unpainted linear lighting.
 Three.js generates final strokes. The baseline `public/shot` stays intact. Raw
 buffers, snapshots, presets and stills remain private and ignored by Git.
 
-The October 26 inspection found nine marker-defined camera segments across
-Opening, Running, Exit and Dance. Dance is absent from `00_EDIT`; the edit also
-trims Opening. Review all authored cameras now, then confirm the intended edit
-and timing before exporting an animation. The first automated attempt used
-SwiftShader in T3 preview and did not finish the still set; native Chrome UI
-access stopped because Computer Use could not determine its URL. No visual
-approval or full animation render has occurred.
+The expanded October 26 inspection found **26 parameter segments**: 12 Opening,
+5 Running, 5 Exit and 4 Dance. The earlier marker-only pass found nine and missed
+17 Constant-keyframe cuts. Dance is absent from `00_EDIT`; the edit also trims
+Opening. Confirm the intended edit and timing before exporting an animation.
+No visual approval or full animation render has occurred.
+
+## Keeping parameters synced to source keys
+
+Each parameter mark stores its Blender source anchors and a timing-independent
+identity. Moving the source keyframe or camera marker and re-exporting updates
+the mark boundary and end of the previous segment. The renderer holds the mark's
+parameters until the next cut; it does not blend styles through a hard cut.
+
+The browser autosaves edited settings by source anchor, supports loading and
+saving `custom-paint-camera-presets/2` files, and reports unmatched saved styles.
+For an offline hardware render with those edits, download the preset bank and
+pass it back to the source exporter:
+
+```powershell
+# The same command as above, with a fresh isolated Blender snapshot and:
+# --presets C:\absolute\camera-presets.json
+```
+
+The exporter matches presets to the new marks by identity/anchor, not by old
+frame numbers or segment order. Scene-order `/1` presets are refused instead of
+silently assigning their parameters to newly inserted shots. Multiple matching
+styles also require review. Renaming source actions/controllers, replacing keyed
+poses, or inserting identical duplicate poses can change an anchor identity and
+require reassignment; no IDs or custom properties are written into the artist's
+scene. Save the preset file before switching devices/browsers: local autosaves
+are browser-specific, while the downloaded bank is portable.
+
+**Sync occurs on source re-export**, not continuously inside the open Blender
+session. `--marks-only` refreshes `marks.json` for inspection without exporting
+mesh/lighting caches. A complete export writes new versioned inputs and publishes
+`review.json` atomically when ready. Old inputs and completed still runs remain
+available, so retiming cannot accidentally reuse a different frame's cached EXR.
 
 ## Hardware capture on Windows
 
@@ -64,7 +105,7 @@ python tools/capture_camera_stills.py
 Use `--chrome ABSOLUTE_CHROME_EXE` if Chrome is installed elsewhere, or
 `--require-renderer DEVICE_SUBSTRING` for a different hardware device. The runner
 uses a loopback-only sink on port 5177 and restricts its accepted origin to the
-capture page. It waits for all nine PNGs and validates their dimensions before
+capture page. It waits for every planned PNG and validates its dimensions before
 publishing `public/camera-review/latest.json`. Each run keeps its own images,
 GPU report, checksums, exact settings and per-frame times under
 `public/camera-review/runs/`; the isolated profiles stay under `local/`. These
@@ -85,3 +126,26 @@ capture path, not the GPU used inside T3's independent collaborative preview.
 
 The high-performance switch is defined in
 [Chromium's GPU switches](https://chromium.googlesource.com/chromium/src/+/HEAD/gpu/config/gpu_switches.cc).
+
+The expanded 26-mark set was also captured on the RTX 5090. Each still's gallery
+entry includes its parameter boundary and source-key references. Each approval
+mark starts with a fresh paint engine so an earlier camera's preview or repair
+state cannot carry across the cut. `--reverse` renders marks in reverse order for
+checking that isolation; it does not reverse the animation or source timeline.
+The final forward/reverse check produced 25 byte-identical PNGs out of 26.
+Opening mark 173 showed adaptive coverage variation: 1.76% of pixels differed by
+more than two RGB levels, with mean absolute RGBA error 0.131/255. Preview
+approval and animation temporal coherence remain separate checks.
+
+## Verify camera mark behavior
+
+```powershell
+python -m unittest discover -s tests/python -v
+& 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe' -b --factory-startup --python-exit-code 1 --python tests/blender/camera_marks.py
+pnpm build
+pnpm test
+```
+
+The Blender fixture checks layered action slots, parent and lens jumps, inactive
+cameras, equivalent quaternion keys, source retiming and scaled NLA strips in a
+separate empty process. It never opens or saves an artist file.

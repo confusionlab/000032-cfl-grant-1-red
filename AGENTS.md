@@ -27,3 +27,8 @@ For Windows development pages that Kiha will open from another tailnet device,
 use the reusable launcher and setup in `docs/windows-tailnet-development.md`.
 Verify access from another device before claiming an iPhone URL works. Report
 pending administrator setup separately from tested connectivity.
+
+Camera changes include Constant-interpolation jumps of an active camera,
+its controllers and lens, as well as camera-switch markers. Keep paint parameter
+marks anchored to those source events when retiming; do not key presets by
+segment order or stale frame numbers. See `docs/camera-review.md` for export sync.

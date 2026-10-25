@@ -701,8 +701,9 @@ export class PaintEngine {
     this.resize(1920);
     for (const l of shot.layers)
       this.settings.set(l.name, structuredClone(l.settings));
-    canvas.addEventListener('webglcontextrestored',()=>{this.liveSourceDirty=true;this.pigmentDirty=true;this.stateDirty=true;this.changedLayers.clear();this.guideVersion++;this.requestRender();});
+    canvas.addEventListener('webglcontextrestored',this.onContextRestored);
   }
+  private onContextRestored=()=>{this.liveSourceDirty=true;this.pigmentDirty=true;this.stateDirty=true;this.changedLayers.clear();this.guideVersion++;this.requestRender();};
   async load(onProgress: (message: string) => void) {
     onProgress("Loading the original oil brush and Blender shot buffers…");
     await this.flow.loadNative();
@@ -1281,6 +1282,7 @@ export class PaintEngine {
     }
   }
   dispose() {
+    this.canvas.removeEventListener('webglcontextrestored',this.onContextRestored);
     this.previewFilm.forEach(t=>t.dispose());this.previewBlend.dispose();
     this.clearSequence();this.pigmentField.dispose();
     cancelAnimationFrame(this.frameHandle);

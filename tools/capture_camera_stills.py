@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--chrome', default=r'C:\Program Files\Google\Chrome\Application\chrome.exe')
     parser.add_argument('--timeout', type=int, default=1800)
     parser.add_argument('--require-renderer', default='RTX 5090')
+    parser.add_argument('--reverse', action='store_true', help='Verify that cut rendering does not depend on the previous camera')
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     origin = urlsplit(args.url)
@@ -112,7 +113,7 @@ def main():
     from urllib.parse import quote
     command = [args.chrome, '--headless=new', '--use-angle=d3d11', '--force-high-performance-gpu', '--disable-software-rasterizer',
                '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling',
-               f'--user-data-dir={profile}', args.url + '?capture=hardware&gpu=' + quote(args.require_renderer)]
+               f'--user-data-dir={profile}', args.url + '?capture=hardware&gpu=' + quote(args.require_renderer) + ('&order=reverse' if args.reverse else '')]
     save()
     print('HARDWARE_CAPTURE', root, flush=True)
     started = time.monotonic()

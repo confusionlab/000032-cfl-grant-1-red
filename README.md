@@ -17,6 +17,12 @@ For direct iPhone access over Tailscale on Windows, see the reusable
 [PC-wide development setup](docs/windows-tailnet-development.md). It provides
 a one-time persistent firewall rule and a launcher usable across Vite projects.
 
+For Simple Blender approval, `/camera-stills.html` displays the rendered camera
+stills without loading the renderer on a phone. The
+[camera review workflow](docs/camera-review.md) includes camera-switch markers,
+Constant-keyframe camera jumps, and stroke presets that follow source retiming
+on export.
+
 `pnpm build` performs strict TypeScript checking and builds `dist/`.
 `pnpm test` validates bounds, inheritance, exported assets, rig data and an actual
 changing animation fixture. Asset tests require a local `public/shot` export.
