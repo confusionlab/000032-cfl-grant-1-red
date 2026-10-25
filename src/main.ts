@@ -40,16 +40,29 @@ type SettingsBank={global:Settings;scene:Settings;overrides:Record<string,Settin
 let whiteBank:SettingsBank|null=null;
 const animationBanks=new Map<string,SettingsBank>();let sequenceId:string|null=null;
 let sequenceBankKey:string|null=null;
+let activeParameterMark:Sequence['parameterMark'];
+const markStorage='custom-paint-studio-marks/1';
+function storeMark(){
+ if(!activeParameterMark)return;
+ try{
+  const saved=JSON.parse(localStorage.getItem(markStorage)??'{}');
+  saved[activeParameterMark.markId]={mark:activeParameterMark,preset:{schema:'custom-paint-preset/1',global,scene:sceneOverrides,layers:overrides,post:shot.post}};
+  localStorage.setItem(markStorage,JSON.stringify(saved));
+ }catch{toast('Could not save camera styles in this browser. Use Save preset to keep a copy.');}
+}
+window.addEventListener('pagehide',storeMark);
 
 function animationProfile(sequence:Sequence|null){
+ storeMark();
  const current=()=>structuredClone({global,scene:sceneOverrides,overrides,baseline,post:shot.post});
  if(sequenceBankKey)animationBanks.set(sequenceBankKey,current());else if(sequence)whiteBank=current();
  sequenceId=sequence?.id??null;
  sequenceBankKey=sequence?JSON.stringify([sequence.librarySource,sequence.appearance,sequence.id]):null;
+ activeParameterMark=sequence?.parameterMark;
  const saved=sequenceBankKey?(animationBanks.get(sequenceBankKey)??null):whiteBank;
  if(saved){global=structuredClone(saved.global);sceneOverrides=structuredClone(saved.scene);overrides=structuredClone(saved.overrides);baseline=structuredClone(saved.baseline);engine.updatePost(saved.post);}
  else if(sequence?.paintLayers){
-  sceneOverrides={};overrides={};baseline={};
+  global={};sceneOverrides={};overrides={};baseline={};
   for(const l of shot.layers){const source=sequence.paintLayers?.find(p=>p.roles.includes(l.id));const original=sequence.appearance==='original-demo/1';const native:Settings=original?{...source?.settings,'Original Demo':true,'Feature Fit':0,'Contour Guide':false,'Fill Coverage':false,'Oil Edge Firmness':0}:{...source?.settings};
    if(original&&l.id===1&&!native['Fill Background'])Object.assign(native,{'Min Stroke Opacity':0,'Max Stroke Opacity':0});
    overrides[l.name]=native;baseline[l.name]=structuredClone(native);
@@ -57,6 +70,13 @@ function animationProfile(sequence:Sequence|null){
   engine.updatePost(sequence.post??{embossStrength:0,embossDirection:0,aberration:0,noise:0,chromaNoise:0});
  }
  else if(sequence&&whiteBank){global=structuredClone(whiteBank.global);sceneOverrides=structuredClone(whiteBank.scene);overrides=structuredClone(whiteBank.overrides);baseline=structuredClone(whiteBank.baseline);engine.updatePost(whiteBank.post);}
+ if(activeParameterMark&&!saved)try{
+  const entries=Object.values(JSON.parse(localStorage.getItem(markStorage)??'{}')) as {mark:NonNullable<Sequence['parameterMark']>;preset:unknown}[];
+  const direct=entries.find(e=>e.mark.markId===activeParameterMark!.markId);
+  const matches=direct?[direct]:entries.filter(e=>e.mark.anchorIds.some(id=>activeParameterMark!.anchorIds.includes(id)));
+  if(matches.length>1)throw new Error('Multiple styles match this camera keyframe; load the intended preset.');
+  if(matches[0]){const p=parsePreset(matches[0].preset,controls,shot.layers.map(l=>l.name));global=p.global;sceneOverrides=p.scene;overrides=p.layers;if(p.post)engine.updatePost(p.post);}
+ }catch(e){toast('Camera style restore: '+String(e));}
  if(!sequence){$('.crumb').textContent='CFL Grant 1 Red / White world';$('.meta').innerHTML='CUSTOM PAINT / THREE.JS<br>Length 1 = 10% of image height<br>Width 1 = 1% of image height<br>Brushes retain their complete shape.';refreshClips();}
  $('#canvas-wrap').classList.remove('compare');$<HTMLImageElement>('#reference').src=sequence?`/animation/original/references/${sequence.id==='hug'?'hug-0094':'dance-0025'}.png`:'/shot/reference.png';
  apply();drawLayers();drawControls();
@@ -107,6 +127,7 @@ function getValue(key: string) {
 function apply() {
   invalidateExport();
   for (const l of shot.layers) engine.updateLayer(l.name, effective(l.name));
+  storeMark();
 }
 function invalidateExport(){if(exportedImageUrl){URL.revokeObjectURL(exportedImageUrl);exportedImageUrl=undefined;}$('#export-download').classList.add('hidden');}
 
@@ -184,6 +205,7 @@ function drawControls() {
         : scope === "SCENE"
           ? "Applies to all inheriting layers in this shot."
           : `Editing ${activeLayer}. Amber arrows restore inherited values.`;
+  if(activeParameterMark)$('#scope-hint').textContent+=' Saved separately for this camera mark.';
 
   $("#layers").classList.toggle("hidden", scope === "POST");
 
@@ -383,7 +405,11 @@ $("#reset").onclick = () => {
   toast(`${activeLayer} restored to the exported Blender preset.`);
 };
 
-$("#save-settings").onclick = () =>
+$("#save-settings").onclick = () => {
+  if(activeParameterMark){
+   window.clearTimeout(editTimer);apply();storeMark();
+   download(new Blob([JSON.stringify({schema:markStorage,marks:JSON.parse(localStorage.getItem(markStorage)??'{}')},null,2)],{type:'application/json'}),'simple-blender-camera-styles.json');return;
+  }
   download(
     new Blob(
       [
@@ -403,6 +429,7 @@ $("#save-settings").onclick = () =>
     ),
     "custom-paint-preset.json",
   );
+};
 
 $('#diagnostics').title='Download stroke records. Shift-click for compact measurements and path fingerprints.';
 $("#diagnostics").onclick=e=>download(new Blob([JSON.stringify(engine.exportDiagnostics(e.shiftKey))],{type:'application/json'}),e.shiftKey?'paint-measurements.json':'paint-diagnostics.json');
@@ -413,8 +440,24 @@ $<HTMLInputElement>("#preset-file").onchange = async (e) => {
   try {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
+    if(file.size>5_000_000)throw new Error('Preset file is too large.');
+    const data=JSON.parse(await file.text());
+    if(data.schema===markStorage){
+      if(!data.marks||typeof data.marks!=='object'||Object.keys(data.marks).length>2048)throw new Error('Invalid camera style bank.');
+      for(const [id,entry] of Object.entries(data.marks) as [string,{mark:NonNullable<Sequence['parameterMark']>;preset:unknown}][]){
+        if(!/^mark-[a-f0-9]{20}$/.test(id)||entry.mark?.markId!==id||!Array.isArray(entry.mark.anchorIds)||entry.mark.anchorIds.some(a=>typeof a!=='string'||!/^[a-f0-9]{20}$/.test(a)))throw new Error('Invalid camera source anchors.');
+        parsePreset(entry.preset,controls,shot.layers.map(l=>l.name));
+      }
+      const direct=activeParameterMark&&data.marks[activeParameterMark.markId];
+      const candidates=activeParameterMark&&!direct?Object.values(data.marks).filter((e:any)=>e.mark.anchorIds.some((id:string)=>activeParameterMark!.anchorIds.includes(id))):[];
+      if(candidates.length>1)throw new Error('Multiple styles match the active camera keyframe.');
+      const current=direct??candidates[0];
+      localStorage.setItem(markStorage,JSON.stringify(data.marks));animationBanks.clear();
+      if(current){const p=parsePreset(current.preset,controls,shot.layers.map(l=>l.name));global=p.global;sceneOverrides=p.scene;overrides=p.layers;if(p.post)engine.updatePost(p.post);apply();drawControls();}
+      toast('Camera style bank loaded. Source timing stays with the Blender export.');return;
+    }
     const preset = parsePreset(
-      JSON.parse(await file.text()),
+      data,
       controls,
       shot.layers.map((l) => l.name),
     );

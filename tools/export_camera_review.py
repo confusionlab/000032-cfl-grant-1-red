@@ -82,11 +82,19 @@ manifest = {'schema': 'custom-paint-camera-review/1', 'source': str(Path(a.sourc
             'paintSource': 'Evaluated original meshes and unpainted lighting; Three.js paints every output pixel.',
             'shots': [], 'edit': []}
 edit = bpy.data.scenes.get('00_EDIT')
+manifest['editInfo'] = {'name': edit.name, 'fps': edit.render.fps / edit.render.fps_base,
+                        'frameRange': [edit.frame_start, edit.frame_end]} if edit else None
 if edit and edit.sequence_editor:
     for strip in edit.sequence_editor.strips:
         if strip.type == 'SCENE':
-            manifest['edit'].append({'scene': strip.scene.name, 'start': strip.frame_final_start,
-                                     'endExclusive': strip.frame_final_end, 'offset': strip.frame_offset_start})
+            if strip.scene_input != 'CAMERA' or strip.use_reverse_frames:
+                raise ValueError('Nested or reversed scene strips require a baked preview: ' + strip.name)
+            manifest['edit'].append({'name': strip.name, 'scene': strip.scene.name,
+                'start': strip.frame_final_start, 'endExclusive': strip.frame_final_end,
+                'offset': strip.frame_offset_start, 'frameStart': strip.frame_start,
+                'sourceStart': strip.scene.frame_start + strip.animation_offset_start,
+                'channel': strip.channel, 'mute': strip.mute,
+                'cameraOverride': strip.scene_camera.name if strip.scene_camera else None})
 
 for scene, marks in plans:
     bpy.context.window.scene = scene
@@ -94,6 +102,14 @@ for scene, marks in plans:
         start, end = mark['frameRange']
         camera = scene.objects[mark['camera']]
         sample = (start + end) // 2
+        # Prefer a still inside the used portion of the edit, never an excluded tail.
+        for clip in manifest['edit']:
+            if clip['scene'] == scene.name and not clip['mute']:
+                lo = max(start, int(clip['sourceStart'] + clip['start'] - clip['frameStart']))
+                hi = min(end, int(clip['sourceStart'] + clip['endExclusive'] - 1 - clip['frameStart']))
+                if lo <= hi:
+                    sample = (lo + hi) // 2
+                    break
         scene.frame_set(sample)
         scene.camera = camera
         bpy.context.view_layer.update()

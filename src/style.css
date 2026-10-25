@@ -709,3 +709,12 @@ input {
 }
 
 #export-download {text-decoration:none;padding:8px 12px;border:1px solid #f0b273;border-radius:5px;background:#f0b273;color:#231b14;font-size:12px;font-weight:650;white-space:nowrap;}
+#edit-marks {padding:8px 14px;background:#20252b;border-top:1px solid #3e4349;flex-shrink:0;font-size:11px;}
+#edit-clips {display:flex;gap:4px;margin-bottom:6px;}
+#edit-clips button {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:#8d6550;}
+.mark-navigation {display:flex;gap:6px;align-items:center;}
+#parameter-mark {flex:1;min-width:0;}
+#mark-info {margin-top:5px;line-height:1.5;color:#c6c5c3;}
+#mark-track {height:27px;position:relative;margin:0 12px 6px 0;border-bottom:1px solid #6c574b;}
+#mark-track button {position:absolute;bottom:0;transform:translateX(-50%);font-size:11px;padding:3px 2px;background:#20252b;border:0;border-radius:0;color:#e7a978;}
+#mark-track button.active {color:white;background:#71503a;z-index:1;}

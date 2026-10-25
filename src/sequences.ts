@@ -2,6 +2,7 @@ import * as T from "three";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import type { Settings, Shot } from "./model";
 import { parseSourceTopology } from "./nativeContours.ts";
+import type {ParameterMark} from './camera-marks';
 
 export interface SequenceFrame {
   frame: number;
@@ -30,6 +31,9 @@ export interface SequenceFrame {
   }[];
 }
 export interface Sequence {
+  /** Sparse approval stills, never a frame-complete animation or video. */
+  previewOnly?: boolean;
+  parameterMark?: ParameterMark;
   appearance?: string;
   librarySource?: string;
   id: string;

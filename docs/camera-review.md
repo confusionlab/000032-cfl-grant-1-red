@@ -139,6 +139,32 @@ approval and animation temporal coherence remain separate checks.
 
 ## Verify camera mark behavior
 
+The main Studio now opens **Simple Blender → 00_EDIT** using Original-demo paint.
+The scene-strip row follows the edit's actual start, end and trim offsets. The
+diamond rail, camera-mark selector and Previous/Next mark buttons select separate
+camera styles, including Constant jumps on the camera, its controllers and lens.
+The scene selector also exposes every camera scene, including scenes not used in
+the edit. Source marks share a style between their source-scene and edit views.
+
+This is the approval stage: one evaluated still per parameter segment, clearly
+labeled with its edit and source sample frames. Playback and video export are
+unavailable for these sparse previews. The imported clip span covers scene strips;
+the edit's underlying movie, music and empty tail are not painted scene clips.
+Full frame-by-frame animation and audio export follow approval. No still sequence
+is advertised or encoded as the full animation.
+
+Each mark stores the full Studio settings locally in this browser. **Save preset**
+on a camera mark downloads the complete saved camera style bank, and **Load preset**
+restores it on another browser/device. Timing comes from the latest source export,
+while style matching uses source IDs and anchors. Re-export after changing Blender
+keys or edit trims; this is snapshot sync, not a live Blender connection.
+
+The exporter includes `editInfo` and each scene strip's `frameStart`, `sourceStart`,
+channel and mute state. Mapping is `editFrame = sourceFrame - sourceStart + frameStart`;
+do not rescale by the referenced scene's FPS. Samples are selected inside the used
+trim. Overlapping clips, reversed/nested scene inputs and camera overrides require
+a dedicated export instead of silently guessing their timing or camera.
+
 ```powershell
 python -m unittest discover -s tests/python -v
 & 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe' -b --factory-startup --python-exit-code 1 --python tests/blender/camera_marks.py

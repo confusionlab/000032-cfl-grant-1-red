@@ -7,6 +7,7 @@ import {
   type SequenceFrame,
 } from "./sequences";
 import type { PaintEngine } from "./engine";
+import {buildEditPreview, type EditPreview, type PreviewMark} from './simple-edit';
 
 export function installAnimationStudio(
   engine: PaintEngine,
@@ -26,11 +27,12 @@ export function installAnimationStudio(
   );
   $("#input-mode").insertAdjacentHTML(
     "afterend",
-    '<select id="demo-scene" aria-label="Animation scene"><option value="dance">Dance · original</option><option value="hug">Kiss · original</option></select><button id="load-animation">Load animation</button><input type="file" id="animation-folder" webkitdirectory multiple hidden>',
+    '<select id="animation-library" aria-label="Animation library"><option value="simple">Simple Blender</option><option value="original">Original demos</option></select><select id="demo-scene" aria-label="Animation scene"><option value="dance">Dance · original</option><option value="hug">Kiss · original</option></select><button id="load-animation">Load animation</button><input type="file" id="animation-folder" webkitdirectory multiple hidden>',
   );
   const initialScene = new URLSearchParams(location.search).get("scene");
   if (initialScene === "hug" || initialScene === "dance")
-    $<HTMLSelectElement>("#demo-scene").value = initialScene;
+    {$<HTMLSelectElement>("#demo-scene").value = initialScene;$<HTMLSelectElement>('#animation-library').value='original';}
+  $('.workbench').insertAdjacentHTML('beforeend','<section id="edit-marks" class="hidden" aria-label="Scene clips and parameter marks"><div id="edit-clips"></div><div id="mark-track" aria-label="Camera cuts on the edit"></div><div class="mark-navigation"><button id="mark-prev">Previous mark</button><select id="parameter-mark" aria-label="Camera parameter mark"></select><button id="mark-next">Next mark</button></div><div id="mark-info"></div></section>');
   $("#export").insertAdjacentHTML(
     "beforebegin",
     '<button id="export-clip" class="hidden">Export clip</button><button id="stop-clip" class="hidden">Stop export</button><a id="clip-download" class="primary hidden" download>Download video</a>',
@@ -55,6 +57,40 @@ export function installAnimationStudio(
     stopClip = false,
     exporting = false,
     seekVersion = 0;
+  let editPreview:EditPreview|null=null;
+  let currentMark:string|null=null;
+  let libraryLoaded='';
+  const previewMarks=()=>selected?editPreview?.marks.get(selected.id):undefined;
+  function markProfile(mark:PreviewMark){
+    const s=mark.source;
+    if(currentMark===s.parameterMark.markId)return;
+    hooks.flush();
+    hooks.profile({...selected!,id:s.parameterMark.markId,parameterMark:s.parameterMark,librarySource:'simple-blender',
+      paintLayers:selected!.paintLayers?.map(l=>({...l,settings:{...l.settings,...(l.roles.some(r=>r===2||r===3)?s.settings:{}),'Value Variation':0}}))});
+    currentMark=s.parameterMark.markId;
+  }
+  function showMarks(){
+    const marks=previewMarks();
+    $('#edit-marks').classList.toggle('hidden',!marks);
+    if(!marks)return;
+    const clips=$('#edit-clips');clips.replaceChildren();
+    if(selected?.id==='simple-edit')for(const clip of editPreview!.clips){
+      const button=document.createElement('button');button.textContent=`${clip.scene} · ${clip.start}–${clip.endExclusive-1}`;
+      button.style.flex=String(clip.endExclusive-clip.start);
+      button.onclick=()=>{pause();void seek(marks.findIndex(m=>m.clip===clip));};clips.append(button);
+    }
+    $<HTMLSelectElement>('#parameter-mark').replaceChildren(...marks.map((m,i)=>{
+      const o=document.createElement('option');o.value=String(i);
+      const reasons=[...new Set(m.source.parameterMark.anchors.map(a=>a.kind))].join(' + ');
+      o.textContent=`${i+1}. ${m.source.scene} · ${m.cut} · ${reasons}`;return o;
+    }));
+    const rail=$('#mark-track');rail.replaceChildren();
+    const start=marks[0].range[0],span=marks.at(-1)!.range[1]+1-start;
+    marks.forEach((m,i)=>{
+      const b=document.createElement('button');b.textContent='◆';b.title=`${m.source.scene} · cut ${m.cut} · ${m.source.cameraName}`;b.setAttribute('aria-label',`Parameter mark ${i+1} at frame ${m.cut}`);
+      b.style.left=`${100*(m.cut-start)/span}%`;b.onclick=()=>{pause();void seek(i);};rail.append(b);
+    });
+  }
   const status = (s: string) => {
     hooks.message(s);
     $("#stage-note").textContent = s;
@@ -91,7 +127,7 @@ export function installAnimationStudio(
         result.data,
         result.lighting,
         t.sequence.fps,
-        t.sequence.resolution,
+        previewMarks()?.[t.index].source.resolution??t.sequence.resolution,
         result.occluder,
         result.pigmentLighting,
         result.seedTriangles,
@@ -104,10 +140,16 @@ export function installAnimationStudio(
           "Chrome lost the graphics context while painting this frame.",
         );
       index = t.index;
+      const mark=previewMarks()?.[index];
+      if(mark){
+        $<HTMLSelectElement>('#parameter-mark').value=String(index);
+        $('#mark-track').querySelectorAll('button').forEach((b,i)=>b.classList.toggle('active',i===index));
+        $('#mark-info').textContent=`${mark.source.cameraName} · parameter range ${mark.range.join('–')} · still at ${mark.sample} (source ${mark.source.frame}). Sparse approval stills; full animation awaits approval. Parameters stay with the source camera/keyframe.`;
+      }
       reference();
       $<HTMLInputElement>("#source-frame").value = String(frame.frame);
       $<HTMLInputElement>("#timeline").value = String(index);
-      $("#clock").textContent =
+      $("#clock").textContent = mark?`Mark ${index+1}/${t.sequence.frames.length}`:
         `${(index / t.sequence.fps).toFixed(2)} s / ${((t.sequence.frames.length - 1) / t.sequence.fps).toFixed(2)} s`;
       status(
         `${t.sequence.label} · frame ${frame.frame} · ${t.sequence.fps} fps source · ${original ? "original-demo paint" : "Custom Paint"} · ${engine.canvas.width} × ${engine.canvas.height}`,
@@ -138,6 +180,8 @@ export function installAnimationStudio(
       $<HTMLButtonElement>(id).disabled = true;
     status(`Loading ${selected.label}, frame ${selected.frames[i].frame}…`);
     try {
+      const mark=previewMarks()?.[i];
+      if(mark)markProfile(mark);
       committed = await queue.request({
         sequence: selected,
         frame: selected.frames[i],
@@ -168,6 +212,7 @@ export function installAnimationStudio(
     line.min = "0";
     line.max = String(frames.length - 1);
     line.step = "1";
+    line.setAttribute('aria-label',selected.previewOnly?'Camera mark preview':'Animation time');
     $("#animation-clip").classList.add("hidden");
     $("#motion-test").classList.add("hidden");
     $("#pigment-toggle").classList.toggle(
@@ -181,8 +226,11 @@ export function installAnimationStudio(
     }
     $(".crumb").textContent =
       selected.label +
-      (original ? " / Original demo checkpoint" : " / Imported animation");
-    $("#export-clip").classList.remove("hidden");
+      (selected.previewOnly ? " / Camera style previews" : original ? " / Original demo checkpoint" : " / Imported animation");
+    $("#export-clip").classList.toggle("hidden",!!selected.previewOnly);
+    $<HTMLButtonElement>('#play').disabled=!!selected.previewOnly;
+    $('#play').title=selected.previewOnly?'Approval stills: use Previous / Next mark':'Play imported Blender animation';
+    showMarks();
     $(".meta").innerHTML = original
       ? "ORIGINAL DEMO / THREE.JS<br>Native camera-relative stroke units.<br>Widths and lengths follow contour distance."
       : "CUSTOM PAINT / THREE.JS<br>Imported source animation.<br>Paint is generated live.";
@@ -193,7 +241,7 @@ export function installAnimationStudio(
     const frame=selected.frames[index]?.frame;
     const sphere =
       selected.id === "hug" && $<HTMLInputElement>("#pigment-enabled").checked;
-    const available=selected.id==='dance'?[1,25,80]:sphere?[67,94,120,137]:[94];
+    const available=selected.id==='dance'?[1,25,80]:selected.id==='hug'?(sphere?[67,94,120,137]:[94]):[];
     const canCompare=available.includes(frame);
     $<HTMLButtonElement>('[data-view="compare"]').disabled=!canCompare;
     if(!canCompare){$("#canvas-wrap").classList.remove("compare");return;}
@@ -205,6 +253,7 @@ export function installAnimationStudio(
     pause();
     queue.invalidate();
     session++;
+    currentMark=null;
     selected = manifest.shots.find((s) => s.id === id) ?? manifest.shots[0];
     active = true;
     engine.playing = false;
@@ -213,7 +262,7 @@ export function installAnimationStudio(
         ? "source"
         : "paint",
     );
-    hooks.profile(selected);
+    if(!previewMarks())hooks.profile(selected);
     configure();
     document
       .querySelectorAll<HTMLElement>("[data-view]")
@@ -239,14 +288,25 @@ export function installAnimationStudio(
     if (loading) return;
     loading = true;
     try {
-      if (!manifest) {
+      const library=$<HTMLSelectElement>('#animation-library').value;
+      if (!manifest||libraryLoaded!==library) {
         const r = await fetch("/animation/original.json");
         if (!r.ok)
           throw new Error("Export the original Blender animation cache first.");
-        manifest = parseSequenceManifest(await r.json());
-        assets = AnimationAssets.fromUrl(
-          new URL("/animation/", location.href).href,
-        );
+        const originals=parseSequenceManifest(await r.json());
+        editPreview=null;
+        if(library==='simple'){
+          const review=await fetch('/camera-review/review.json');
+          if(!review.ok)throw new Error('Export Simple Blender camera inputs first.');
+          editPreview=buildEditPreview(await review.json(),originals.shots[0]);
+        }
+        manifest=editPreview?.manifest??originals;
+        assets?.clear();
+        assets = AnimationAssets.fromUrl(new URL(editPreview?'/camera-review/':'/animation/',location.href).href);
+        libraryLoaded=library;
+        const select=$<HTMLSelectElement>('#demo-scene');
+        select.replaceChildren(...manifest.shots.map(s=>{const o=document.createElement('option');o.value=s.id;o.textContent=s.label;return o;}));
+        if(initialScene&&manifest.shots.some(s=>s.id===initialScene))select.value=initialScene;
       }
       await engine.loadOriginalCanvas();
       await choose($<HTMLSelectElement>("#demo-scene").value);
@@ -264,6 +324,8 @@ export function installAnimationStudio(
       active = false;
       engine.clearSequence();
       hooks.profile(null);
+      currentMark=null;$('#edit-marks').classList.add('hidden');
+      $<HTMLButtonElement>('#play').disabled=false;
       $("#export-clip").classList.add("hidden");
       $<HTMLButtonElement>('[data-view="compare"]').disabled = false;
       $("#animation-clip").classList.remove("hidden");
@@ -290,6 +352,10 @@ export function installAnimationStudio(
       void enter();
     }
   };
+  $('#animation-library').onchange=()=>{pause();void enter();};
+  $('#parameter-mark').onchange=()=>{pause();void seek(Number($<HTMLSelectElement>('#parameter-mark').value));};
+  $('#mark-prev').onclick=()=>{pause();void seek(index-1);};
+  $('#mark-next').onclick=()=>{pause();void seek(index+1);};
   $("#load-animation").onclick = () =>
     $<HTMLInputElement>("#animation-folder").click();
   $<HTMLInputElement>("#animation-folder").onchange = async (e) => {
@@ -301,6 +367,7 @@ export function installAnimationStudio(
       leave();
       assets?.clear();
       manifest = next;
+      editPreview=null;libraryLoaded=$<HTMLSelectElement>('#animation-library').value;
       assets = library.assets;
       $<HTMLSelectElement>("#demo-scene").replaceChildren(
         ...manifest.shots.map((s) => {
@@ -350,7 +417,7 @@ export function installAnimationStudio(
     status("Stopping after this frame is saved…");
   };
   $("#export-clip").onclick = async () => {
-    if (!active || !selected || exporting) return;
+    if (!active || !selected || selected.previewOnly || exporting) return;
     const shot = selected,
       initial = index,
       oldWidth = engine.canvas.width,
@@ -476,6 +543,7 @@ export function installAnimationStudio(
     pause,
     play() {
       if (!active) return false;
+      if(selected?.previewOnly){status('Approval stills only: use Previous / Next mark. Full animation waits for style approval.');return true;}
       playing = !playing;
       engine.suspendPreview = playing;
       $("#play").textContent = playing ? "Ⅱ" : "▶";
