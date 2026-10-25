@@ -22,3 +22,8 @@ Both required add-ons and the installer are in the repo. Preserve existing
 Cascadeur animation: use Open on an existing project; Export replaces it.
 Creative files and transfer data live in private Drive, not GitHub. Use the
 metadata relocation tool when moving the complete project between computers.
+
+For Windows development pages that Kiha will open from another tailnet device,
+use the reusable launcher and setup in `docs/windows-tailnet-development.md`.
+Verify access from another device before claiming an iPhone URL works. Report
+pending administrator setup separately from tested connectivity.

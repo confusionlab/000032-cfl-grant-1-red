@@ -13,6 +13,10 @@ runtime on this computer, or Node from PATH. First-time setup: `pnpm install`.
 Use a hardware-accelerated WebGL2 browser. Large assets are restored separately
 from the private Drive backup; they are not served by GitHub.
 
+For direct iPhone access over Tailscale on Windows, see the reusable
+[PC-wide development setup](docs/windows-tailnet-development.md). It provides
+a one-time persistent firewall rule and a launcher usable across Vite projects.
+
 `pnpm build` performs strict TypeScript checking and builds `dist/`.
 `pnpm test` validates bounds, inheritance, exported assets, rig data and an actual
 changing animation fixture. Asset tests require a local `public/shot` export.
