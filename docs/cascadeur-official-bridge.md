@@ -1,5 +1,11 @@
 # Current Blender–Cascadeur bridge: upstream 1.2.0
 
+For everyday blocking/animation, use the installed
+[two-button Animation Roundtrip companion](animation-roundtrip.md). It wraps the
+unmodified upstream release and replaces the manual sequence described below.
+Kiha explicitly requested this separate automation after reverting the old custom
+workflow; the historical patched bridge and scene companion remain disabled.
+
 On 2026-10-26 Kiha requested reverting the installed custom workflow to the
 unmodified upstream **Cascadeur Bridge for Blender 1.2.0**, by Aron Nemeth:
 <https://github.com/nemethar/cascadeur-bridge/releases/tag/1.2.0>.
@@ -13,8 +19,10 @@ bridge, not a claim that it is maintained by the Cascadeur application vendor.
 - Blender 5.2.2 LTS: upstream extension
   `bl_ext.user_default.cascadeur_bridge` 1.2.0 enabled. Its release requires
   Blender 4.4+ and Cascadeur 2026.2+.
-- Use the standard **CSC Bridge** sidebar panel and its model/scene/animation
-  transfer controls. The custom Simple Blender scene buttons are disabled.
+- The standard **CSC Bridge** sidebar and its model/scene/animation controls
+  remain available for manual transfers. Everyday character animation uses the
+  separate **Animation > Blender / Cascadeur** two-button panel. The historical
+  custom Simple Blender scene buttons are disabled.
 - The custom `cascadeur_scene_bridge` companion is removed from the active
   add-ons directory and retained in the restore backup.
 - Both sides use the upstream release's port 53145 and matching native scripts
@@ -78,4 +86,7 @@ The later [real-character validation](cascadeur-roundtrip-validation.md) passed
 the direct Red/Black FBX and Import Action path, including an edited native
 pose and repeated imports. It also found the required return-offset setting
 and a memory/history blocker in the additional Quick Rig/AutoPosing test.
-The complete rigged-animation workflow is not yet qualified.
+The initial unmodified manual sequence was not qualified for rigged animation.
+Later [companion validation](animation-roundtrip.md#verification-on-this-pc)
+passed a calibrated rigged return over the complete 2,180-frame Black shot,
+real AutoPosing control edits, repeated imports and conflict protection.

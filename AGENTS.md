@@ -20,6 +20,9 @@ For the current Blender/Cascadeur setup, follow
 `docs/cascadeur-official-bridge.md`: Kiha reverted the installed bridge to
 unmodified upstream 1.2.0 from `nemethar/cascadeur-bridge` and disabled the custom
 scene companion on 2026-10-26.
+Kiha subsequently requested the separate two-button `animation_roundtrip`
+companion. Follow `docs/animation-roundtrip.md` for that active automation; keep
+upstream 1.2.0 unmodified. Do not confuse it with the historical scene companion.
 Do not silently reinstall the custom workflow. Its historical setup is in
 `docs/cascadeur-pc-setup.md` and `docs/cascadeur-scene-bridge.md`.
 The historical custom add-ons and installer remain in the repo for recovery.

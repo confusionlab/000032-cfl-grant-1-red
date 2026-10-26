@@ -1,0 +1,231 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""All FBX, rig preparation and retargeting happen in a disposable .blend copy."""
+import importlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+import traceback
+
+import addon_utils
+import bpy
+import numpy as np
+from mathutils import Matrix
+
+sys.path.insert(0, str(Path(__file__).parent))
+from common import curves, write_json
+
+
+def exact(client, count):
+    value = b''
+    while len(value) < count:
+        part = client.recv(count - len(value))
+        if not part:
+            raise ConnectionError('Cascadeur disconnected. Your previous animation is unchanged.')
+        value += part
+    return value
+
+
+def request(executable, operation, revision):
+    if sys.platform != 'win32':
+        raise RuntimeError('This workflow is currently qualified on Windows only.')
+    environment = dict(os.environ, ANIMATION_ROUNDTRIP_EXE=executable)
+    def gui_ready():
+        check = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+            "Get-Process cascadeur -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:ANIMATION_ROUNDTRIP_EXE -and $_.MainWindowHandle -ne 0 } | Select-Object -ExpandProperty Id"],
+            env=environment, capture_output=True, text=True,
+            creationflags=subprocess.CREATE_NO_WINDOW)
+        return bool(check.stdout.strip())
+    # --run-script on a cold app starts an offscreen command process, not the
+    # artist's GUI. Start normally first and wait for this exact installation.
+    if not gui_ready():
+        subprocess.Popen([executable], cwd=str(Path(executable).parent))
+        deadline = time.monotonic() + 90
+        while not gui_ready():
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Cascadeur could not open its window. Open it and try again.')
+            time.sleep(1)
+    time.sleep(4)
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 53146))
+        server.listen(1)
+        server.settimeout(5)
+        deadline = time.monotonic() + 120
+        # Cascadeur can silently drop its CLI forwarding request while loading
+        # or finishing the previous command. Retry only before a connection;
+        # no operation has been delivered at this point, so no edits repeat.
+        while True:
+            subprocess.Popen([executable, '--run-script', 'scripts.animation_roundtrip'], cwd=str(Path(executable).parent))
+            try:
+                client, _ = server.accept()
+                break
+            except socket.timeout:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Cascadeur did not answer. Open the configured Cascadeur, then try again.')
+        with client:
+            client.settimeout(600)
+            payload = json.dumps({'operation': operation, 'revision': str(revision)}).encode()
+            client.sendall(str(len(payload)).encode().ljust(64) + payload)
+            count = int(exact(client, 64))
+            if not 0 < count < 4 * 1024 * 1024:
+                raise ValueError('Invalid Cascadeur response')
+            answer = json.loads(exact(client, count))
+            if answer.get('status') != 'completed':
+                raise RuntimeError(answer.get('message', str(answer)))
+            return answer
+
+
+def export(root, meta, scene, rig):
+    addon_utils.enable('bl_ext.user_default.cascadeur_bridge')
+    transfer = importlib.import_module('bl_ext.user_default.cascadeur_bridge.operators.file_transfer')
+    selected = {rig}
+    parent = rig.parent
+    while parent:
+        selected.add(parent)
+        parent = parent.parent
+    selected.update(o for o in scene.objects if o.type == 'MESH' and
+                    any(m.type == 'ARMATURE' and m.object == rig for m in o.modifiers))
+    bpy.ops.object.select_all(action='DESELECT')
+    for obj in selected:
+        obj.hide_viewport = False
+        obj.hide_set(False)
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    scene.frame_start, scene.frame_end = meta['start'], meta['end']
+    props = scene.cbb_settings.blender_fbx_export
+    props.cbb_use_selection = True
+    props.cbb_object_types = {'ARMATURE', 'MESH', 'EMPTY'}
+    props.cbb_use_all_actions = False
+    props.cbb_use_nla_strips = False
+    props.cbb_leaf_bones = False
+    props.cbb_bake_anim = True
+    props.cbb_bake_anim_simplify_factor = 0
+    transfer.export_fbx(str(root / 'blocking.fbx'))
+    rig.data.pose_position = 'REST'
+    props.cbb_bake_anim = False
+    transfer.export_fbx(str(root / 'rest.fbx'))
+
+
+def import_rig(path, names, start, end):
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=str(path), use_anim=True, anim_offset=0,
+                             ignore_leaf_bones=False, automatic_bone_orientation=False)
+    matches = [o for o in set(bpy.data.objects) - before if o.type == 'ARMATURE'
+               and set(names) == set(o.data.bones.keys())]
+    if len(matches) != 1:
+        raise ValueError('Returned skeleton does not match the sent character.')
+    rig = matches[0]
+    bounds = rig.animation_data.action.frame_range
+    if abs((bounds[1] - bounds[0]) - (end - start)) > .01:
+        raise ValueError('Cascadeur duration changed. Keep the sent clip length and import again.')
+    shift = start - bounds[0]
+    for curve in curves(rig):
+        for p in curve.keyframe_points:
+            p.co.x += shift
+            p.handle_left.x += shift
+            p.handle_right.x += shift
+        curve.update()
+    return rig
+
+
+def retarget(root, meta, actual_path, scene, rig, output):
+    start, end = meta['start'], meta['end']
+    names = list(rig.data.bones.keys())
+    actual = import_rig(actual_path, names, start, end)
+    baseline = import_rig(root / 'baseline.fbx', names, start, end)
+    ordered = sorted(rig.pose.bones, key=lambda b: len(b.parent_recursive))
+    samples, previous = [], {}
+    for frame in range(start, end + 1):
+        scene.frame_set(frame)
+        bpy.context.view_layer.update()
+        desired, values = {}, {}
+        inverse = rig.matrix_world.inverted_safe()
+        for bone in ordered:
+            a = actual.matrix_world @ actual.pose.bones[bone.name].matrix
+            b = baseline.matrix_world @ baseline.pose.bones[bone.name].matrix
+            source = rig.matrix_world @ bone.matrix
+            desired[bone.name] = inverse @ a @ b.inverted_safe() @ source
+            args = {'matrix': desired[bone.name], 'matrix_local': bone.bone.matrix_local, 'invert': True}
+            if bone.parent:
+                args.update(parent_matrix=desired[bone.parent.name], parent_matrix_local=bone.parent.bone.matrix_local)
+            loc, rot, scale = bone.bone.convert_local_to_pose(**args).decompose()
+            channel = 'rotation_quaternion'
+            if bone.rotation_mode not in {'QUATERNION', 'AXIS_ANGLE'}:
+                channel = 'rotation_euler'
+                rot = rot.to_euler(bone.rotation_mode, previous[bone.name]) if bone.name in previous else rot.to_euler(bone.rotation_mode)
+            elif bone.rotation_mode == 'AXIS_ANGLE':
+                channel = 'rotation_axis_angle'
+                axis, angle = rot.to_axis_angle()
+                rot = (angle, *axis)
+            elif bone.name in previous and rot.dot(previous[bone.name]) < 0:
+                rot.negate()
+            previous[bone.name] = rot.copy() if hasattr(rot, 'copy') else rot
+            values[bone.name] = {'location': tuple(loc), channel: tuple(rot), 'scale': tuple(scale)}
+        samples.append((frame, values))
+    # Work on a separate action. Never write into source or previously returned actions.
+    rig.animation_data_create()
+    old = rig.animation_data.action
+    old_slot = rig.animation_data.action_slot
+    action = old.copy() if old else bpy.data.actions.new('Cascadeur Return')
+    action.name = 'Cascadeur Return ' + str(time.time_ns())
+    rig.animation_data.action = action
+    if old_slot:
+        rig.animation_data.action_slot = action.slots[old_slot.identifier]
+    for name, channels in samples[0][1].items():
+        for channel, value in channels.items():
+            setattr(rig.pose.bones[name], channel, value)
+            rig.pose.bones[name].keyframe_insert(channel, frame=start, group=name)
+    by_channel = {(c.data_path, c.array_index): c for c in curves(rig)}
+    for name, channels in samples[0][1].items():
+        bone = rig.pose.bones[name]
+        for channel, value in channels.items():
+            for component in range(len(value)):
+                curve = by_channel[(bone.path_from_id(channel), component)]
+                points = curve.keyframe_points
+                for point in reversed(list(points)):
+                    if start <= point.co.x <= end:
+                        points.remove(point, fast=True)
+                retained = len(points)
+                co = np.empty((retained + len(samples), 2), dtype=np.float32)
+                if retained:
+                    points.foreach_get('co', co[:retained].reshape(-1))
+                co[retained:] = [(frame, values[name][channel][component]) for frame, values in samples]
+                points.add(len(samples))
+                points.foreach_set('co', co.reshape(-1))
+                for point in list(points)[retained:]:
+                    point.interpolation = 'LINEAR'
+                curve.update()
+    bpy.data.libraries.write(str(output), {action}, fake_user=True)
+    return {'action': action.name, 'slot': rig.animation_data.action_slot.identifier,
+            'frames': end - start + 1, 'library': str(output)}
+
+
+def run(job):
+    root = Path(job['revision'])
+    meta = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    assert Path(bpy.data.filepath).resolve() == (root / 'snapshot.blend').resolve()
+    scene = bpy.data.scenes[meta['scene']]
+    bpy.context.window.scene = scene
+    rig = scene.objects[meta['rig']]
+    if job['operation'] == 'prepare':
+        export(root, meta, scene, rig)
+    answer = request(job['executable'], job['operation'], root)
+    if job['operation'] == 'return':
+        answer.update(retarget(root, meta, answer['file'], scene, rig,
+                               Path(job['result']).with_suffix('.blend')))
+    return answer
+
+
+if __name__ == '__main__':
+    job = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_text(encoding='utf-8'))
+    try:
+        result = run(job)
+    except Exception:
+        result = {'status': 'error', 'message': traceback.format_exc()}
+    write_json(job['result'], result)
+    if result['status'] != 'completed':
+        print(result['message'], flush=True)
+        raise SystemExit(1)

@@ -1,5 +1,11 @@
 # Official bridge character validation — Windows, 2026-10-26
 
+This records the initial **manual upstream-only** test. Later work qualified the
+separate [two-button companion](animation-roundtrip.md), including calibrated
+native rigging, a full-shot return and an actual AutoPosing control edit. Its
+results supersede the initial rigging blocker below; upstream itself remains
+unmodified.
+
 The direct FBX/Import Action path passes for this project's real Red/Black
 skeletons. The complete Quick Rig/AutoPosing workflow is **not yet qualified**:
 the additional native rigging test hit a Cascadeur memory/history problem.

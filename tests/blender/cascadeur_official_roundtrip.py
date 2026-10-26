@@ -53,9 +53,16 @@ def request(executable, command, payload):
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(('127.0.0.1', 53145))
         server.listen(1)
-        server.settimeout(30)
-        subprocess.Popen([str(executable), '--run-script', command], cwd=str(executable.parent))
-        client, _ = server.accept()
+        server.settimeout(5)
+        deadline = time.monotonic() + 30
+        while True:
+            subprocess.Popen([str(executable), '--run-script', command], cwd=str(executable.parent))
+            try:
+                client, _ = server.accept()
+                break
+            except socket.timeout:
+                if time.monotonic() >= deadline:
+                    raise
         with client:
             client.settimeout(90)
             message = json.dumps(payload).encode()

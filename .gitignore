@@ -4,6 +4,7 @@ local/
 public/shot/
 artifacts/
 *.blend1
+**/Animation Transfers/
 __pycache__/
 *.pyc
 .DS_Store

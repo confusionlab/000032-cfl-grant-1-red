@@ -1,0 +1,127 @@
+# Two-button Blender / Cascadeur workflow
+
+Installed on Kiha's Windows PC on 2026-10-26. Blender 5.2.2 LTS, Cascadeur
+2026.2.3, unmodified upstream `nemethar/cascadeur-bridge` 1.2.0. The separate
+**Animation Roundtrip 0.1.0** companion automates the project workflow; it does
+not reinstall the historical patched bridge or scene companion.
+
+## Everyday use
+
+1. Block in Blender. Select the character mesh or armature in Object Mode.
+2. Open the viewport sidebar with **N**, choose **Animation**, and click
+   **Send to Cascadeur** under **Blender / Cascadeur**. Wait for **Ready**.
+3. Animate in the Cascadeur project it opens. Back in Blender, select the same
+   character and click **Import Back**. Save Blender normally afterward.
+
+There is no manual FBX export, rig setup, offset entry, file search or native
+export step. Import Back saves the managed Cascadeur project automatically.
+Work one character at a time. The displayed frame range always uses Blender's
+scene Start/End, including when a shorter playback Preview Range is enabled.
+Keep the clip's length unchanged in Cascadeur. Import Back bakes the entire scene
+interval; use a separate scene/file for a separate animation clip. Preview-only
+partial returns are intentionally unsupported because pose edits can otherwise
+affect interpolation outside a short interval.
+
+Continue editing in Cascadeur and importing back as often as needed. Sending
+unchanged Blender animation reopens its existing native project. If you change
+the Blender blocking, Send creates a **new revision** and retains the previous
+Cascadeur project. Import Back refuses to replace newer Blender edits; send the
+new blocking first instead. Do not expect automatic merging of simultaneous
+animation edits in both applications.
+
+## What is protected
+
+- Exports and return calculations run in a background Blender copy. Send does
+  not save over the artist's `.blend` or change its active action.
+- Import creates a new action on only the selected character. Previous actions
+  receive Fake User and remain available in Blender's Action Editor. The original
+  source action also exists in the revision's `snapshot.blend`.
+- Every return uses the original sent snapshot and native calibration baseline,
+  rather than adding a delta to the last imported animation. Repeated imports
+  therefore do not accumulate drift. Frame alignment is measured automatically.
+- Each revision has its own `Animation.casc`. Before saving a managed native
+  project, its last disk version is copied into `Backups`. Switching characters
+  saves and closes the previous managed tab to limit memory use. Unmanaged
+  native artist projects are never saved, closed or imported over by this command.
+- Blender changes during an in-flight return stop assignment. The calculated
+  return stays on disk for recovery. Failed jobs leave the previous action active.
+- Transfers, source snapshots, logs and backups live in **Animation Transfers**
+  beside the creative `.blend`, in private Drive. Keep that entire folder with
+  the project. Git ignores transfer folders. Backups are retained, not auto-pruned.
+
+The current qualified input is a local project Mixamo FK character. Constraints,
+drivers, active NLA tracks, curve modifiers and other skeletons are rejected
+instead of silently baking an unsupported live rig. Geometry/material editing,
+camera transfer, arbitrary rig retargeting, changed clip duration and merging
+simultaneous edits are outside this workflow. These tests do not diagnose the
+earlier Cascadeur playback complaint or validate AutoPhysics behavior itself.
+
+## Installation and recovery
+
+Enable/configure upstream 1.2.0 first. Run
+`tools/install_animation_roundtrip.py` **inside Blender** to install the separate
+companion and native `scripts/animation_roundtrip.py` command. The installer backs
+up preferences and previous companion files, saves preferences and leaves the
+creative scene unsaved. For an update, finish any pending job and disable the
+companion first. Restart the configured Cascadeur once after native installation.
+Do not run the historical `install_cascadeur_bridge.py` installer.
+
+The configured writable Cascadeur copy remains under
+`%LOCALAPPDATA%/Programs/Cascadeur-Scene-Bridge-2026.2.3`. The companion uses local
+port **53146**; upstream remains on **53145**. The worker starts the configured
+GUI normally before issuing scripts: a cold `--run-script` invocation alone
+creates an offscreen command process. CLI requests may be ignored during startup
+or a busy interval, so the worker retries only until its first connection, before
+delivering an operation. An answered operation is never retried automatically.
+
+Cascadeur's `MaxRamUsage` undo/history budget was raised from 6000 to **24000 MB**
+on this 64 GB PC after the earlier history-clearing loop. This is a budget, not
+preallocated RAM. The prior tools settings were copied into the private validation
+folder as `Cascadeur_tools-before-workflow.ini`; the active value is persisted in
+`%LOCALAPPDATA%/Nekki Limited/Cascadeur/Cascadeur.ini`. The companion does not change
+this preference on other machines. To undo the RAM-budget change, set Max Ram
+Usage back to 6000 in Cascadeur's Application settings. Windows is the only
+qualified host; source code pushed to GitHub does not install anything on the Mac
+machines.
+
+To restore an earlier animation, use the old action in Blender's Action Editor
+or append its action from the revision snapshot. Open an earlier native revision
+or `Backups/*.casc` as a separate file. Keep the current file before recovery.
+Job logs and `result-*.json` beside the snapshot contain a failed operation's full
+error; the sidebar shows its last error line. Original files remain the authority.
+
+## Verification on this PC
+
+All numerical tests used private copies of real project characters, not generated
+fixtures. Reports and creative data remain under the private project's
+`Bridge Validation/official-1.2.0-20261026-082816` folder.
+
+- **Full Black shot, frames 1–2180, 30 fps, 65 bones:** native rig setup and return
+  passed; every bone/frame was compared. Maximum position error **0.0547 mm**,
+  no rotation error detected at the test's precision. Red stayed unchanged.
+- **Moving Black clip, frames 30–35:** automatic native rigging, cold GUI startup,
+  saved-project reopen and calibrated return passed. Unchanged error below
+  **0.04 mm**. Repeated imports had zero measured drift and no duplicate objects.
+  The final check used scene frames 30–35 with playback preview frames 31–32;
+  all six scene frames transferred, confirming that playback preview cannot
+  truncate the transfer.
+- Moved the real `mixamorig:LeftHand_MainPoint` control **10 cm** in Cascadeur,
+  verified that its actual joint moved 10 cm, exported automatically and imported
+  the resulting motion. The most affected fingertip moved about **134 mm** in
+  Blender. The edited return was repeatable with zero measured drift; Red stayed
+  unchanged.
+- Unchanged Send preserved the native project's byte hash. Previous Blender
+  actions were retained. In-flight and subsequent conflicting Blender curve
+  edits were rejected without assignment.
+- The installed live sidebar's Send button was clicked for Red. Installation
+  preserved the artist file path, unsaved flag, frame, scene, object identities
+  and action identities. Return tests used the same registered operator through
+  `bpy.ops` in isolated Blender copies, rather than applying test edits live.
+- `pnpm build` and all **46** `pnpm test` checks passed. Python compilation passed.
+
+Reproduce with background Blender against the guarded private `snapshot.blend`:
+`tests/blender/animation_roundtrip_smoke.py -- REPOSITORY` and
+`tests/blender/animation_roundtrip_full_shot.py -- REPOSITORY`. The smoke test also
+requires the disposable native diagnostic `cascadeur_official_probe.py`, installed
+as `scripts/project_roundtrip_probe.py` for that test only. Remove/archive that
+diagnostic afterward. Neither test saves over the input snapshot or artist file.
