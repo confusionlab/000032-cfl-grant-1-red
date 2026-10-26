@@ -2,6 +2,7 @@
 """Orchestration only. Installed alongside, never over, upstream bridge scripts."""
 from pathlib import Path
 import json
+import os
 import shutil
 import time
 import traceback
@@ -12,6 +13,55 @@ def name():
     return 'Animation Roundtrip.Managed transfer'
 
 
+def create_group_rigs(domain, target, infos):
+    """Give each skeleton disjoint RigInfo ownership before Quick Rig runs."""
+    import rig_mode.on as rig_on
+    import rig_mode.off as rig_off
+    from rig_gen.add_support_info import create_rig_info
+    model = domain.model_viewer()
+    bv = model.behaviour_viewer()
+    joints = [bv.get_behaviour_owner(b) for b in bv.get_behaviours('Joint')]
+    def separate(editor, update, _updater):
+        for info in infos:
+            expected = set(info['bones'].values())
+            owned = [joint for joint in joints if model.get_object_name(joint) in expected]
+            if len(owned) != len(expected):
+                raise ValueError('Imported joints do not match ' + info['name'])
+            owner = update.root().create_object(info['prefix'] + 'Rig info').object_id()
+            rig_info = create_rig_info(editor, owner, '', '')
+            editor.behaviour_editor().set_behaviour_model_objects_to_range(rig_info, 'related_joints', owned)
+    domain.modify('Separate transferred character rigs', separate)
+    template_path = Path(__file__).resolve().parents[3] / 'autorig_templates/Mixamo_Namespace_Template_New.qrigcasc'
+    for info in infos:
+        template = json.loads(template_path.read_text(encoding='utf-8'))
+        required = set()
+        for document in template['Document']:
+            for section in document.get('Sections', []):
+                for entry in section.get('Names', []):
+                    original = entry.get('Joint name')
+                    if original:
+                        if 'weapon' not in entry.get('Bone name', '').lower():
+                            required.add(original)
+                        entry['Joint name'] = info['bones'].get(original, info['prefix'] + original.replace(':', '_'))
+                    if 'Joint path' in entry:
+                        entry['Joint path'] = [info['bones'].get(n, info['prefix'] + n.replace(':', '_')) for n in entry['Joint path']]
+        if not required.issubset(info['bones']):
+            raise ValueError('Quick Rig template does not match ' + info['name'])
+        bv = domain.model_viewer().behaviour_viewer()
+        owner = next(bv.get_behaviour_owner(b) for b in bv.get_behaviours('RigInfo')
+                     if any(model.get_object_name(j) in set(info['bones'].values())
+                            for j in bv.get_behaviour_objects_range(b, 'related_joints')))
+        def select(_editor, _update, _updater, session):
+            session.take_selector().select({owner}, owner)
+        domain.modify_with_session('Select transferred character', select)
+        rig_on.run_raw(domain, [0.0, 0.5, 0.0])
+        editor = csc.app.get_application().get_tools_manager().get_tool('RiggingToolWindowTool').editor(target)
+        editor.set_is_create_autoposing(True)
+        editor.create_from_qrt_by_content(json.dumps(template))
+        rig_off.run(domain, True, change_view_mode=False)
+    assert len(domain.model_viewer().behaviour_viewer().get_behaviours('RigInfo')) == len(infos)
+
+
 def run(_scene):
     from scripts.blender_bridge.client_socket import ClientSocket
     from scripts.blender_bridge.commons import import_fbx, export_fbx
@@ -20,9 +70,15 @@ def run(_scene):
     client = WorkflowSocket()
     try:
         request = client.receive_message()
+        if request.get('expected_pid') and request['expected_pid'] != os.getpid():
+            raise RuntimeError('Request reached a different Cascadeur instance; no project was modified.')
+        if request.get('operation') == 'capabilities':
+            client.send_message({'status': 'completed', 'version': [0, 2, 0],
+                                 'schemas': ['animation-roundtrip-1', 'animation-roundtrip-2'], 'pid': os.getpid()})
+            return  # Read-only deployment check; no project is selected, saved or closed.
         root = Path(request['revision']).resolve()
         meta = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
-        assert meta['schema'] == 'animation-roundtrip-1'
+        assert meta['schema'] in {'animation-roundtrip-1', 'animation-roundtrip-2'}
         assert (root / 'snapshot.blend').is_file()
         path = root / 'Animation.casc'
         app = csc.app.get_application()
@@ -37,7 +93,7 @@ def run(_scene):
             if not manifest.is_file():
                 continue
             owned = json.loads(manifest.read_text(encoding='utf-8'))
-            if owned.get('schema') != 'animation-roundtrip-1':
+            if owned.get('schema') not in {'animation-roundtrip-1', 'animation-roundtrip-2'}:
                 continue
             backups = previous_path.parent / 'Backups'
             backups.mkdir(exist_ok=True)
@@ -66,15 +122,18 @@ def run(_scene):
         settings = {'up_axis': 'Y', 'bake_animation': True, 'euler_filter': False}
         if operation == 'prepare':
             import_fbx(app, target, {'import_method': 'import_scene', 'import_settings': settings}, str(root / 'rest.fbx'))
-            import rig_mode.on as rig_on
-            import rig_mode.off as rig_off
-            template = Path(__file__).resolve().parents[3] / 'autorig_templates/Mixamo_Namespace_Template_New.qrigcasc'
-            rig_on.run_raw(domain, [0.0, 0.5, 0.0])
-            editor = app.get_tools_manager().get_tool('RiggingToolWindowTool').editor(target)
-            editor.set_is_create_autoposing(True)
-            editor.create_from_qrt_by_fileName(str(template))
-            rig_off.run(domain, True, change_view_mode=False)
-            assert len(domain.model_viewer().behaviour_viewer().get_behaviours('RigInfo')) == 1
+            if 'characters' in meta:
+                create_group_rigs(domain, target, meta['characters'])
+            else:
+                import rig_mode.on as rig_on
+                import rig_mode.off as rig_off
+                template = Path(__file__).resolve().parents[3] / 'autorig_templates/Mixamo_Namespace_Template_New.qrigcasc'
+                rig_on.run_raw(domain, [0.0, 0.5, 0.0])
+                editor = app.get_tools_manager().get_tool('RiggingToolWindowTool').editor(target)
+                editor.set_is_create_autoposing(True)
+                editor.create_from_qrt_by_fileName(str(template))
+                rig_off.run(domain, True, change_view_mode=False)
+                assert len(domain.model_viewer().behaviour_viewer().get_behaviours('RigInfo')) == 1
             import_fbx(app, target, {'import_method': 'import_animation', 'import_settings': settings}, str(root / 'blocking.fbx'))
             export_fbx(app, target, {'export_method': 'export_all_objects', 'export_settings': settings}, str(root / 'baseline.fbx'))
             target.save(str(path))
@@ -92,7 +151,7 @@ def run(_scene):
         if operation in {'prepare', 'open'}:
             actions = app.get_action_manager()
             actions.call_action('VisualizerStateController.AllModes.AutoPosing mode')
-            actions.call_action('Viewport.ViewMode.AutoPosing mode')
+            target.active_viewport().domain_viewport().set_mode_visualizers(csc.view.ViewportMode.AutoPosing)
             model = domain.model_viewer()
             bv, dv = model.behaviour_viewer(), model.data_viewer()
             points = [dv.get_data_value(bv.get_behaviour_data(bv.get_behaviour_by_name(

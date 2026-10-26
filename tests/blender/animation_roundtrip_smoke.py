@@ -24,6 +24,9 @@ output.mkdir(exist_ok=True)
 assert Path(bpy.data.filepath).name == 'snapshot.blend'
 bpy.ops.wm.save_as_mainfile(filepath=str(output / 'test-source.blend'), copy=False)
 addon_utils.enable('bl_ext.user_default.cascadeur_bridge')
+extra = sys.argv[sys.argv.index('--') + 2:]
+if extra:
+    bpy.context.preferences.addons['bl_ext.user_default.cascadeur_bridge'].preferences.csc_exe_path = extra[0]
 workflow.register()
 scene = bpy.data.scenes['SH030_Exit']
 bpy.context.window.scene = scene

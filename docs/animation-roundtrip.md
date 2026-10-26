@@ -2,20 +2,25 @@
 
 Installed on Kiha's Windows PC on 2026-10-26. Blender 5.2.2 LTS, Cascadeur
 2026.2.3, unmodified upstream `nemethar/cascadeur-bridge` 1.2.0. The separate
-**Animation Roundtrip 0.1.0** companion automates the project workflow; it does
+**Animation Roundtrip 0.2.0** companion automates the project workflow; it does
 not reinstall the historical patched bridge or scene companion.
+Updated to support both characters together on 2026-10-27.
 
 ## Everyday use
 
-1. Block in Blender. Select the character mesh or armature in Object Mode.
+1. Block in Blender. In Object Mode, select the mesh or armature of **one or both
+   characters**. Check that the panel lists the characters you intend to send.
 2. Open the viewport sidebar with **N**, choose **Animation**, and click
    **Send to Cascadeur** under **Blender / Cascadeur**. Wait for **Ready**.
-3. Animate in the Cascadeur project it opens. Back in Blender, select the same
-   character and click **Import Back**. Save Blender normally afterward.
+3. Animate in the Cascadeur project it opens. Back in Blender, select the **same
+   character(s)** and click **Import Back**. Save Blender normally afterward.
 
 There is no manual FBX export, rig setup, offset entry, file search or native
 export step. Import Back saves the managed Cascadeur project automatically.
-Work one character at a time. The displayed frame range always uses Blender's
+Both selected characters share one native scene and can be posed together. A
+single selection still uses the existing single-character workflow. Selecting a
+rig and several of its meshes counts as one character; selection order does not
+matter. The displayed frame range always uses Blender's
 scene Start/End, including when a shorter playback Preview Range is enabled.
 Keep the clip's length unchanged in Cascadeur. Import Back bakes the entire scene
 interval; use a separate scene/file for a separate animation clip. Preview-only
@@ -23,7 +28,9 @@ partial returns are intentionally unsupported because pose edits can otherwise
 affect interpolation outside a short interval.
 
 Continue editing in Cascadeur and importing back as often as needed. Sending
-unchanged Blender animation reopens its existing native project. If you change
+unchanged Blender animation reopens its existing native project. Each exact
+selection set has its own link: selecting only Red does not import a Red+Black
+group. Keep both selected when returning their shared scene. If you change
 the Blender blocking, Send creates a **new revision** and retains the previous
 Cascadeur project. Import Back refuses to replace newer Blender edits; send the
 new blocking first instead. Do not expect automatic merging of simultaneous
@@ -33,16 +40,26 @@ animation edits in both applications.
 
 - Exports and return calculations run in a background Blender copy. Send does
   not save over the artist's `.blend` or change its active action.
-- Import creates a new action on only the selected character. Previous actions
+- Import creates a separate new action for each selected character. All returned
+  skeletons and action slots are validated before assignment. If either source
+  changes, or either action cannot be assigned, both characters retain their
+  previous actions. Previous actions
   receive Fake User and remain available in Blender's Action Editor. The original
   source action also exists in the revision's `snapshot.blend`.
 - Every return uses the original sent snapshot and native calibration baseline,
   rather than adding a delta to the last imported animation. Repeated imports
   therefore do not accumulate drift. Frame alignment is measured automatically.
+- For two-character sends, unique bone identities and matching skin groups are
+  created only in the disposable copy. Separate native RigInfo ownership keeps
+  the two Quick Rigs independent. A manifest maps each returned action to its
+  original Blender rig; identical source bone names cannot swap the characters.
+  Legacy single-character manifests and links remain supported unchanged.
 - Each revision has its own `Animation.casc`. Before saving a managed native
   project, its last disk version is copied into `Backups`. Switching characters
   saves and closes the previous managed tab to limit memory use. Unmanaged
   native artist projects are never saved, closed or imported over by this command.
+- Native requests verify the intended Cascadeur process before changing any
+  project, so a second installation cannot silently receive a transfer.
 - Blender changes during an in-flight return stop assignment. The calculated
   return stays on disk for recovery. Failed jobs leave the previous action active.
 - Transfers, source snapshots, logs and backups live in **Animation Transfers**
@@ -91,6 +108,39 @@ Job logs and `result-*.json` beside the snapshot contain a failed operation's fu
 error; the sidebar shows its last error line. Original files remain the authority.
 
 ## Verification on this PC
+
+The 2026-10-27 two-character validation uses the real Red/Black assets from a
+new save-copy of current artist edits, in a separate Cascadeur installation.
+It does not save or close the artist's open native project. Tests exercise the
+registered Send/Import Back operators, FBX transport, native Quick Rig/AutoPosing,
+and actual control edits. The fixture adds independent hip blocking to the real
+Red rig because its original test interval is static; native motion is measured
+independently of return calibration to detect lost or misrouted blocking.
+
+Results: both 65-bone rigs completed a shared **2,180-frame** native setup and
+return. Every joint/frame was compared: maximum unchanged position error was
+**0.050 mm**, with no rotation error detected at the test's precision. Repeating
+the import produced zero measured drift. The six-frame interaction test moved
+each character's actual hand control independently; the other character stayed
+within **0.06 mm** of its prior pose. Selection order/deduplication, unchanged
+project reopen, source-conflict rejection, malformed-second-slot rejection and
+rollback after an injected receipt-write failure all passed. Both test characters
+had independent blocking visible in native joint samples, not merely a return
+that cancels against its own calibration. Private reports are under
+`Bridge Validation/group-20261027-080609`.
+The schema-1 single-character send, control edit, repeated return and conflict
+checks also passed after this update (maximum unchanged error **0.047 mm**).
+
+`tests/blender/animation_group_e2e.py` takes `-- REPOSITORY TEST_CASCADEUR_EXE
+[FRAME_COUNT]`. The default six-frame case checks independent rig ownership,
+selection deduplication/order, unchanged reopen, return fidelity, each hand
+control separately, repeated returns, and all-or-nothing protection for source
+conflicts, a malformed second action slot and receipt-write failure. A longer
+case checks full-shot transport and repeated return over every joint/frame.
+Install `animation_group_probe.py` as `scripts/animation_group_probe.py` only in
+the disposable native installation for these tests, then archive/remove it.
+
+### Original single-character validation
 
 All numerical tests used private copies of real project characters, not generated
 fixtures. Reports and creative data remain under the private project's

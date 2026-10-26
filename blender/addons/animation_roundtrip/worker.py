@@ -30,6 +30,7 @@ def exact(client, count):
 
 
 def request(executable, operation, revision):
+    executable = str(Path(executable).resolve())
     if sys.platform != 'win32':
         raise RuntimeError('This workflow is currently qualified on Windows only.')
     environment = dict(os.environ, ANIMATION_ROUNDTRIP_EXE=executable)
@@ -38,7 +39,10 @@ def request(executable, operation, revision):
             "Get-Process cascadeur -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:ANIMATION_ROUNDTRIP_EXE -and $_.MainWindowHandle -ne 0 } | Select-Object -ExpandProperty Id"],
             env=environment, capture_output=True, text=True,
             creationflags=subprocess.CREATE_NO_WINDOW)
-        return bool(check.stdout.strip())
+        pids = [int(value) for value in check.stdout.split()]
+        if len(pids) > 1:
+            raise RuntimeError('More than one configured Cascadeur instance is open. Keep one instance open.')
+        return pids[0] if pids else None
     # --run-script on a cold app starts an offscreen command process, not the
     # artist's GUI. Start normally first and wait for this exact installation.
     if not gui_ready():
@@ -49,6 +53,9 @@ def request(executable, operation, revision):
                 raise TimeoutError('Cascadeur could not open its window. Open it and try again.')
             time.sleep(1)
     time.sleep(4)
+    expected_pid = gui_ready()
+    if not expected_pid:
+        raise RuntimeError('Cascadeur closed before the transfer started.')
     with socket.socket() as server:
         server.bind(('127.0.0.1', 53146))
         server.listen(1)
@@ -67,7 +74,8 @@ def request(executable, operation, revision):
                     raise TimeoutError('Cascadeur did not answer. Open the configured Cascadeur, then try again.')
         with client:
             client.settimeout(600)
-            payload = json.dumps({'operation': operation, 'revision': str(revision)}).encode()
+            payload = json.dumps({'operation': operation, 'revision': str(revision),
+                                  'expected_pid': expected_pid}).encode()
             client.sendall(str(len(payload)).encode().ljust(64) + payload)
             count = int(exact(client, 64))
             if not 0 < count < 4 * 1024 * 1024:
@@ -81,13 +89,41 @@ def request(executable, operation, revision):
 def export(root, meta, scene, rig):
     addon_utils.enable('bl_ext.user_default.cascadeur_bridge')
     transfer = importlib.import_module('bl_ext.user_default.cascadeur_bridge.operators.file_transfer')
-    selected = {rig}
-    parent = rig.parent
-    while parent:
-        selected.add(parent)
-        parent = parent.parent
+    rigs = [scene.objects[info['name']] for info in meta['characters']] if 'characters' in meta else [rig]
+    # Namespace only the disposable copy, including animation paths and skin
+    # vertex groups. The original rigs remain unchanged in snapshot.blend.
+    paths = []
+    for info, target in zip(meta.get('characters', []), rigs):
+        target.data = target.data.copy()
+        if target.animation_data and target.animation_data.action:
+            slot = target.animation_data.action_slot.identifier
+            target.animation_data.action = target.animation_data.action.copy()
+            target.animation_data.action_slot = target.animation_data.action.slots[slot]
+        paths.append((info, [(curve, curve.data_path) for curve in curves(target)]))
+    for info, target in zip(meta.get('characters', []), rigs):
+        for original, remote in info['bones'].items():
+            target.data.bones[original].name = remote
+        for obj in scene.objects:
+            if obj.type == 'MESH' and any(m.type == 'ARMATURE' and m.object == target for m in obj.modifiers):
+                for group in obj.vertex_groups:
+                    if group.name in info['bones']:
+                        group.name = info['bones'][group.name]
+    # Explicitly map from the pre-rename paths. Blender may also fix paths in
+    # other actions using the same bone names; never depend on that side effect.
+    for info, action_paths in paths:
+        for curve, original_path in action_paths:
+            for original, remote in info['bones'].items():
+                original_path = original_path.replace('pose.bones[' + json.dumps(original) + ']',
+                                                       'pose.bones[' + json.dumps(remote) + ']')
+            curve.data_path = original_path
+    selected = set(rigs)
+    for target in rigs:
+        parent = target.parent
+        while parent:
+            selected.add(parent)
+            parent = parent.parent
     selected.update(o for o in scene.objects if o.type == 'MESH' and
-                    any(m.type == 'ARMATURE' and m.object == rig for m in o.modifiers))
+                    any(m.type == 'ARMATURE' and m.object in rigs for m in o.modifiers))
     bpy.ops.object.select_all(action='DESELECT')
     for obj in selected:
         obj.hide_viewport = False
@@ -104,7 +140,8 @@ def export(root, meta, scene, rig):
     props.cbb_bake_anim = True
     props.cbb_bake_anim_simplify_factor = 0
     transfer.export_fbx(str(root / 'blocking.fbx'))
-    rig.data.pose_position = 'REST'
+    for target in rigs:
+        target.data.pose_position = 'REST'
     props.cbb_bake_anim = False
     transfer.export_fbx(str(root / 'rest.fbx'))
 
@@ -134,8 +171,10 @@ def import_rig(path, names, start, end):
 def retarget(root, meta, actual_path, scene, rig, output):
     start, end = meta['start'], meta['end']
     names = list(rig.data.bones.keys())
-    actual = import_rig(actual_path, names, start, end)
-    baseline = import_rig(root / 'baseline.fbx', names, start, end)
+    info = next((info for info in meta.get('characters', []) if info['name'] == rig.name), None)
+    remote = info['bones'] if info else {name: name for name in names}
+    actual = import_rig(actual_path, list(remote.values()), start, end)
+    baseline = import_rig(root / 'baseline.fbx', list(remote.values()), start, end)
     ordered = sorted(rig.pose.bones, key=lambda b: len(b.parent_recursive))
     samples, previous = [], {}
     for frame in range(start, end + 1):
@@ -144,8 +183,8 @@ def retarget(root, meta, actual_path, scene, rig, output):
         desired, values = {}, {}
         inverse = rig.matrix_world.inverted_safe()
         for bone in ordered:
-            a = actual.matrix_world @ actual.pose.bones[bone.name].matrix
-            b = baseline.matrix_world @ baseline.pose.bones[bone.name].matrix
+            a = actual.matrix_world @ actual.pose.bones[remote[bone.name]].matrix
+            b = baseline.matrix_world @ baseline.pose.bones[remote[bone.name]].matrix
             source = rig.matrix_world @ bone.matrix
             desired[bone.name] = inverse @ a @ b.inverted_safe() @ source
             args = {'matrix': desired[bone.name], 'matrix_local': bone.bone.matrix_local, 'invert': True}
@@ -214,8 +253,17 @@ def run(job):
         export(root, meta, scene, rig)
     answer = request(job['executable'], job['operation'], root)
     if job['operation'] == 'return':
-        answer.update(retarget(root, meta, answer['file'], scene, rig,
-                               Path(job['result']).with_suffix('.blend')))
+        output = Path(job['result']).with_suffix('.blend')
+        if 'characters' in meta:
+            actions = []
+            for info in meta['characters']:
+                result = retarget(root, meta, answer['file'], scene, scene.objects[info['name']],
+                                  output.with_name(output.stem + '-' + info['prefix'] + '.blend'))
+                actions.append(dict(rig=info['name'], action=result['action'], slot=result['slot']))
+            bpy.data.libraries.write(str(output), {bpy.data.actions[p['action']] for p in actions}, fake_user=True)
+            answer.update(actions=actions, library=str(output))
+        else:
+            answer.update(retarget(root, meta, answer['file'], scene, rig, output))
     return answer
 
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Two buttons around the unmodified upstream Cascadeur Bridge 1.2.0."""
 bl_info = {'name': 'Animation Roundtrip', 'author': 'Confusion Lab',
-           'version': (0, 1, 0), 'blender': (5, 2, 0),
+           'version': (0, 2, 0), 'blender': (5, 2, 0),
            'location': 'View3D > Sidebar > Animation', 'category': 'Animation'}
 
 import importlib
@@ -12,7 +12,7 @@ import subprocess
 import time
 
 import bpy
-from .common import fingerprint, folder, validate, write_json
+from .common import fingerprint, folder, validate, write_json, group_fingerprint, group_folder, character_info
 
 _running = None
 _status = 'Select a character, then Send to Cascadeur'
@@ -29,6 +29,23 @@ def character(context):
     raise ValueError('Select the character mesh or its armature first.')
 
 
+def characters(context):
+    rigs = set()
+    for obj in context.selected_objects:
+        if obj.type == 'ARMATURE':
+            rigs.add(obj)
+        elif obj.type == 'MESH':
+            matches = {m.object for m in obj.modifiers if m.type == 'ARMATURE' and m.object}
+            if len(matches) > 1:
+                raise ValueError('A selected mesh has more than one character armature.')
+            rigs.update(matches)
+    if not rigs:
+        raise ValueError('Select one or both character meshes or armatures first.')
+    if len(rigs) > 2:
+        raise ValueError('This workflow supports up to two characters per transfer.')
+    return sorted(rigs, key=lambda rig: rig.name)
+
+
 def launch(context, operation):
     global _running, _status
     if _running:
@@ -37,11 +54,12 @@ def launch(context, operation):
         raise ValueError('Save this Blender file once before its first transfer.')
     if context.mode != 'OBJECT':
         raise ValueError('Switch to Object Mode before transferring.')
-    rig, scene = character(context), context.scene
-    validate(rig)
+    rigs, scene = characters(context), context.scene
+    for rig in rigs:
+        validate(rig)
     source = bpy.data.filepath
-    signature = fingerprint(scene, rig)
-    home = folder(source, scene, rig)
+    signature = group_fingerprint(scene, rigs)
+    home = group_folder(source, scene, rigs)
     home.mkdir(parents=True, exist_ok=True)
     receipt = home / 'current.json'
     current = json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else None
@@ -60,7 +78,7 @@ def launch(context, operation):
         raise ValueError('Setup updated. Restart the configured Cascadeur once, then click Send again.')
     if operation == 'return':
         if not current or signature not in {current['source_signature'], current.get('applied_signature')}:
-            raise ValueError('Blender animation changed since Send. Send again to create a safe new revision.')
+            raise ValueError('Select the same character(s) sent together. If Blender animation changed since Send, send again to create a safe new revision.')
         root = Path(current['revision'])
     elif current and signature in {current['source_signature'], current.get('applied_signature')}:
         root = Path(current['revision'])
@@ -70,8 +88,10 @@ def launch(context, operation):
         root.mkdir()
         start, end = scene.frame_start, scene.frame_end
         meta = {'schema': 'animation-roundtrip-1', 'source': source, 'scene': scene.name,
-                'rig': rig.name, 'start': start, 'end': end, 'fps': scene.render.fps / scene.render.fps_base,
+                'rig': rigs[0].name, 'start': start, 'end': end, 'fps': scene.render.fps / scene.render.fps_base,
                 'source_signature': signature}
+        if len(rigs) > 1:
+            meta.update(schema='animation-roundtrip-2', characters=[character_info(rig) for rig in rigs])
         write_json(root / 'manifest.json', meta)
         # copy=True preserves the artist's filename and unsaved edits in memory.
         bpy.ops.wm.save_as_mainfile(filepath=str(root / 'snapshot.blend'), copy=True)
@@ -92,7 +112,8 @@ def launch(context, operation):
     finally:
         log.close()
     _running = {'process': process, 'result': result, 'receipt': receipt, 'current': current,
-                'source': source, 'scene': scene.name, 'rig': rig.name, 'signature': signature,
+                'source': source, 'scene': scene.name, 'rig': rigs[0].name,
+                'rigs': [rig.name for rig in rigs], 'signature': signature,
                 'operation': operation, 'started': time.monotonic()}
     _status = 'Sending and preparing rig...' if operation == 'prepare' else ('Opening Cascadeur...' if operation == 'open' else 'Importing animation...')
     return _running
@@ -106,36 +127,54 @@ def finish(job):
     if answer.get('status') != 'completed':
         raise RuntimeError(answer.get('message', 'Transfer failed'))
     scene = bpy.data.scenes.get(job['scene'])
-    rig = scene.objects.get(job['rig']) if scene else None
+    rigs = [scene.objects.get(name) if scene else None for name in job.get('rigs', [job['rig']])]
     current = job['current']
     if job['operation'] == 'return':
-        if bpy.data.filepath != job['source'] or not rig or fingerprint(scene, rig) != job['signature']:
+        if bpy.data.filepath != job['source'] or not all(rigs) or group_fingerprint(scene, rigs) != job['signature']:
             raise RuntimeError('Blender changed during transfer. Return saved on disk; no artist edits replaced.')
-        validate(rig)
-        old = rig.animation_data.action if rig.animation_data else None
-        old_slot = rig.animation_data.action_slot if rig.animation_data else None
-        old_fake = old.use_fake_user if old else False
+        for rig in rigs:
+            validate(rig)
+        plans = answer.get('actions', [dict(rig=rigs[0].name, action=answer.get('action'), slot=answer.get('slot'))])
+        if len(plans) != len(rigs) or {p['rig'] for p in plans} != {rig.name for rig in rigs}:
+            raise RuntimeError('Returned characters do not match the sent group. No actions assigned.')
+        by_rig = {p['rig']: p for p in plans}
+        originals = [(rig, rig.animation_data.action if rig.animation_data else None,
+                      rig.animation_data.action_slot if rig.animation_data else None) for rig in rigs]
+        fake_states = {old: old.use_fake_user for _, old, _ in originals if old}
+        names = [by_rig[rig.name]['action'] for rig in rigs]
+        if len(set(names)) != len(names):
+            raise RuntimeError('Returned actions are not unique.')
         with bpy.data.libraries.load(answer['library'], link=False) as (source, target):
-            if answer['action'] not in source.actions:
+            if not set(names).issubset(source.actions):
                 raise RuntimeError('Returned action missing from transfer library.')
-            target.actions = [answer['action']]
-        action = target.actions[0]
+            target.actions = names
+        loaded = list(target.actions)
         try:
-            if old:
-                old.use_fake_user = True
-            rig.animation_data_create()
-            rig.animation_data.action = action
-            rig.animation_data.action_slot = action.slots[answer['slot']]
+            # Validate every slot BEFORE assigning either character.
+            for rig, action in zip(rigs, loaded):
+                if not action or by_rig[rig.name]['slot'] not in action.slots:
+                    raise RuntimeError('Returned action slot is missing. No actions assigned.')
+            for (rig, old, _), action in zip(originals, loaded):
+                if old:
+                    old.use_fake_user = True
+                rig.animation_data_create()
+                rig.animation_data.action = action
+                rig.animation_data.action_slot = action.slots[by_rig[rig.name]['slot']]
             scene.frame_set(scene.frame_current, subframe=scene.frame_subframe)
-            current['applied_signature'] = fingerprint(scene, rig)
+            current['applied_signature'] = group_fingerprint(scene, rigs)
             write_json(job['receipt'], current)
         except Exception:
-            rig.animation_data.action = old
-            if old_slot:
-                rig.animation_data.action_slot = old_slot
-            if old:
-                old.use_fake_user = old_fake
-            bpy.data.actions.remove(action)
+            for rig, old, old_slot in originals:
+                rig.animation_data_create()
+                rig.animation_data.action = old
+                if old_slot:
+                    rig.animation_data.action_slot = old_slot
+            for old, value in fake_states.items():
+                old.use_fake_user = value
+            for action in loaded:
+                if action:
+                    bpy.data.actions.remove(action)
+            scene.frame_set(scene.frame_current, subframe=scene.frame_subframe)
             raise
         _status = 'Imported. Previous action kept. Save Blender normally.'
     else:
@@ -200,9 +239,10 @@ class ANIMATION_PT_roundtrip(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         try:
-            rig = character(context)
-            label = rig.name.rsplit('.Control.', 1)[-1].removesuffix('.Rig')
-            layout.label(text='Character: ' + label)
+            rigs = characters(context)
+            for rig in rigs:
+                label = rig.name.rsplit('.Control.', 1)[-1].removesuffix('.Rig')
+                layout.label(text='Character: ' + label)
         except ValueError:
             layout.label(text='Select a character mesh or armature')
         buttons = layout.column(align=True)

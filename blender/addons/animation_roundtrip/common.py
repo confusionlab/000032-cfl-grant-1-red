@@ -68,6 +68,30 @@ def folder(source, scene, rig):
     return Path(source).parent / 'Animation Transfers' / key
 
 
+def group_fingerprint(scene, rigs):
+    rigs = sorted(rigs, key=lambda rig: rig.name)
+    if len(rigs) == 1:
+        return fingerprint(scene, rigs[0])
+    return hashlib.sha256(json.dumps([(rig.name, fingerprint(scene, rig)) for rig in rigs]).encode()).hexdigest()
+
+
+def group_folder(source, scene, rigs):
+    rigs = sorted(rigs, key=lambda rig: rig.name)
+    if len(rigs) == 1:
+        return folder(source, scene, rigs[0])
+    key = hashlib.sha256(json.dumps([str(Path(source).resolve()), scene.name,
+                                    [rig.name for rig in rigs]]).encode()).hexdigest()[:16]
+    return Path(source).parent / 'Animation Transfers' / key
+
+
+def character_info(rig):
+    prefix = 'ART_' + hashlib.sha256(rig.name.encode()).hexdigest()[:8] + '__'
+    names = {bone.name: prefix + bone.name.replace(':', '_') for bone in rig.data.bones}
+    if len(set(names.values())) != len(names) or any(len(name) > 63 for name in names.values()):
+        raise ValueError('Character bone names cannot be uniquely represented in FBX.')
+    return {'name': rig.name, 'prefix': prefix, 'bones': names}
+
+
 def write_json(path, value):
     path = Path(path)
     temporary = path.with_suffix(path.suffix + '.tmp')
