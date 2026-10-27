@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "reviewed": "2026-10-27",
+  "repository": "https://github.com/ryanrudes/gvhmr",
+  "commit": "e3876097a9c4d9c1758d058d9e70c64f0cdba4c4",
+  "uvLockSha256": "99fcbd75c8cf6e43f6fbddeab42125912c7edc23bfc3e0cb83b49e957d04204c",
+  "python": "3.12.12",
+  "torchBackend": "cu128",
+  "distro": "GVHMR-Ubuntu-24.04",
+  "downloads": [
+    {
+      "path": "installers/wsl.3.0.3.0.x64.msi",
+      "url": "https://github.com/microsoft/WSL/releases/download/3.0.3/wsl.3.0.3.0.x64.msi",
+      "bytes": 367575040,
+      "sha256": "ae977286974255bd26bf925f00f40f5692c6b2084155cbc0563c09aea091f211"
+    },
+    {
+      "path": "installers/ubuntu-24.04.5-wsl-amd64.wsl",
+      "url": "https://releases.ubuntu.com/24.04.5/ubuntu-24.04.5-wsl-amd64.wsl",
+      "sha256": "bb415d824822c4b878125729af451a5d18fb13d1cf5cbed9a7393ad64ac6039e"
+    },
+    {
+      "path": "installers/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "bytes": 16799024,
+      "sha256": "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645"
+    },
+    {
+      "path": "checkpoints/gvhmr/gvhmr_siga24_release.ckpt",
+      "url": "https://huggingface.co/camenduru/GVHMR/resolve/21b32d5389e2e59c0737d4c4095bbc0b8c23f66b/gvhmr/gvhmr_siga24_release.ckpt",
+      "bytes": 163508011,
+      "sha256": "4fae7da2de388d5da3514cb27a2d003f364dacb280e9cf88972b710e589c6b91"
+    },
+    {
+      "path": "checkpoints/hmr2/epoch=10-step=25000.ckpt",
+      "url": "https://huggingface.co/camenduru/GVHMR/resolve/21b32d5389e2e59c0737d4c4095bbc0b8c23f66b/hmr2/epoch=10-step=25000.ckpt",
+      "bytes": 2709494041,
+      "sha256": "2dcf79638109781d1ae5f5c44fee5f55bc83291c210653feead9b7f04fa6f20e"
+    },
+    {
+      "path": "checkpoints/vitpose/vitpose-h-multi-coco.pth",
+      "url": "https://huggingface.co/camenduru/GVHMR/resolve/21b32d5389e2e59c0737d4c4095bbc0b8c23f66b/vitpose/vitpose-h-multi-coco.pth",
+      "bytes": 2549075546,
+      "sha256": "50e33f4077ef2a6bcfd7110c58742b24c5859b7798fb0eedd6d2215e0a8980bc"
+    },
+    {
+      "path": "checkpoints/yolo/yolov8x.pt",
+      "url": "https://huggingface.co/camenduru/GVHMR/resolve/21b32d5389e2e59c0737d4c4095bbc0b8c23f66b/yolo/yolov8x.pt",
+      "bytes": 136867539,
+      "sha256": "c4d5a3f000d771762f03fc8b57ebd0aae324aeaefdd6e68492a9c4470f2d1e8b"
+    }
+  ]
+}
