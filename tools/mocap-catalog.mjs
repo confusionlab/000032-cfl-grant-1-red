@@ -23,7 +23,7 @@ export function originalFiles(clips) {
   ];
 }
 
-export function mergeLibraryCatalog(stored, raw, imported) {
+export function mergeLibraryCatalog(stored, raw, imported, recovered) {
   const clips = parseCatalog(raw).map((clip) => {
     const old = stored.clips.find((entry) => entry.id === clip.id);
     for (const format of Object.keys(clip.files))
@@ -38,16 +38,23 @@ export function mergeLibraryCatalog(stored, raw, imported) {
     };
   });
   const ids = new Set(clips.map((clip) => clip.id));
-  if (imported) {
+  for (const [source, manifest] of [
+    ["Mixamo", imported],
+    ["GVHMR", recovered],
+  ]) {
+    if (!manifest) continue;
     if (
-      imported.schema !== "motion-library-import-1" ||
-      !Array.isArray(imported.clips)
+      manifest.schema !== "motion-library-import-1" ||
+      !Array.isArray(manifest.clips)
     )
       throw new Error("Invalid imported motion catalog");
-    for (const entry of imported.clips) {
-      if (!/^Mixamo_[A-Za-z0-9_-]+$/.test(entry.id) || ids.has(entry.id))
+    for (const entry of manifest.clips) {
+      if (
+        !new RegExp(`^${source}_[A-Za-z0-9_-]+$`).test(entry.id) ||
+        ids.has(entry.id)
+      )
         throw new Error(`Duplicate or unsafe imported motion ID: ${entry.id}`);
-      if (entry.source !== "Mixamo" || !entry.files?.bvh || !entry.files?.fbx)
+      if (entry.source !== source || !entry.files?.bvh || !entry.files?.fbx)
         throw new Error(`Incomplete imported motion: ${entry.id}`);
       ids.add(entry.id);
       clips.push(entry);
@@ -65,10 +72,17 @@ export async function readLibraryCatalog(root) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
+  let recovered;
+  try {
+    recovered = await read("imports/gvhmr/catalog.json");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const catalog = mergeLibraryCatalog(
     await read("catalog.json"),
     await read("provenance/contemporary-catalog.json"),
     imported,
+    recovered,
   );
   const filenames = new Map();
   for (const clip of catalog.clips)

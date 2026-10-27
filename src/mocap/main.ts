@@ -275,7 +275,12 @@ async function choose(entry: Entry, range?: SavedRange) {
   sourceLink.textContent = `${entry.source ?? "DanceDB"} · source & usage terms ↗`;
   $("#favorite").textContent = favorites.has(entry.id) ? "★" : "☆";
   $("#favorite").setAttribute("aria-pressed", String(favorites.has(entry.id)));
-  const video = entry.files.mp4 ?? entry.files.m4v ?? entry.files.avi;
+  const video =
+    entry.files.mp4 ?? entry.files.m4v ?? entry.files.mov ?? entry.files.avi;
+  $(".reference summary span").textContent =
+    entry.source === "GVHMR"
+      ? "Original source video"
+      : `Reference from ${entry.source ?? "DanceDB"}`;
   $<HTMLVideoElement>("#reference-video").pause();
   $<HTMLVideoElement>("#reference-video").src = video
     ? "/api/mocap/original/" + encodeURIComponent(video.filename)
@@ -657,7 +662,9 @@ async function bootstrap() {
       }
     }
     renderList();
+    const requested = new URLSearchParams(location.search).get("motion");
     const initial =
+      catalog.clips.find((c) => c.id === requested) ??
       catalog.clips.find((c) => c.id === "Ballet_Ioanna_Tacha_Piano") ??
       catalog.clips[0];
     await choose(initial);

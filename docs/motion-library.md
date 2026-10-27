@@ -23,6 +23,27 @@ credits, review notes and usage link; their preview BVHs are explicitly marked
 as local derivatives. See [Mixamo import](mixamo-motion-import.md). A shortlist
 does not create an entry until the original FBX is downloaded and verified.
 
+Completed **GVHMR** recoveries also use this same Red preview, range selection
+and native clipboard workflow. `GVHMR.cmd` registers new completed runs when
+`local/mocap-config.json` exists. Refresh the library, select **GVHMR** under
+**All sources**, choose a motion, mark **I/O**, and click **Copy to Cascadeur**.
+The recovered 22-joint body is retargeted onto the library's real Red rig;
+no separate manual FBX import or character setup is needed for this route.
+The original source skeleton and video remain available privately. Older runs
+can be added without repeating video inference:
+
+```powershell
+node tools/import-gvhmr.mjs --run 'PRIVATE_COMPLETED_GVHMR_RUN' --title 'My dance'
+```
+
+The importer requires `completed.json`, passed source/FBX checks and unchanged
+source video/FBX hashes. It independently decodes every BVH joint/frame against
+the saved recovery joints before publishing the entry. Repeating the same
+import preserves its ID and title; different source bytes are rejected.
+Files and receipts live under private `imports/gvhmr/`, separately from DanceDB
+and Mixamo. Source-video rights and GVHMR/SMPL-X terms remain applicable.
+No body-model weights are copied into the library or Git.
+
 **Duet samples** opens a separate synchronized two-person collection: two ballet
 captures and a waltz, with exact source-skeleton previews and paired FBX/BVH
 downloads. See [duet motion samples](duet-motion-samples.md). These are not yet
@@ -162,6 +183,27 @@ The original artist `.blend` and `Animation.casc` hashes remained unchanged.
 The saved 61-frame contemporary selection was then reopened and copied in a
 fresh, responsive production Cascadeur session. Keep the autosave snapshot for
 recovery; no artist animation was pasted over or saved by these checks.
+
+GVHMR integration verified on this Windows PC on 2026-10-28:
+
+- Bundled tennis recovery imported as `GVHMR_20261028_001938_c8f7c3a0`:
+  312 frames at 30 fps, 22 joints mapped onto Red. Browser BVH decoding agrees
+  with the saved recovery joints within 0.0024 mm.
+- Browser selection **60–120** created a 61-frame Red passage, its own
+  `Dance.casc`, and the native interval clipboard. Selection folder:
+  `Selections/9c9f72eb-ce91-4d80-819d-b94272fa5ec3`.
+- All 65 Red joints across those 61 frames matched the preview through the
+  FBX/native reference route within 0.0033 mm. Native Quick Rig conversion
+  adjusted this sample by up to 4.65 cm; the exact motion remains in the FBX
+  and `Reference.casc`. These results are measured separately in
+  `roundtrip-verification.json`.
+- Retargeting paste into a separately created AutoPosing Red test rig restored
+  a deliberately altered controller: maximum error 6.1 mm across all 65 joints
+  and 61 frames, compared to the native editing rig. It left the source passage
+  copied for ordinary paste. No artist project was used as the destination.
+- Build and all 59 browser/server tests passed, including import provenance,
+  repeat imports, and changed-source rejection. Test scripts and native
+  diagnostics use private disposable files; the temporary probe was removed.
 
 DanceDB credits and license: <https://dancedb.cs.ucy.ac.cy/main/performances>.
 Native retargeting: <https://cascadeur.com/help/category/219>.

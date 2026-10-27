@@ -25,6 +25,7 @@ const TYPES = {
   ".bvh": "text/plain",
   ".mp4": "video/mp4",
   ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
   ".fbx": "application/octet-stream",
   ".c3d": "application/octet-stream",
   ".txt": "text/plain",
@@ -138,6 +139,7 @@ export async function createLibraryServer(
             ? entry.files.fbx
             : entry.files.bvh,
         previewSource: entry.files.bvh,
+        recovery: entry.recovery,
         sourceName: entry.source,
         sourceUrl: entry.sourceUrl,
         licenseUrl: entry.licenseUrl,
@@ -246,7 +248,9 @@ export async function createLibraryServer(
           token,
           download: {
             total: files.length,
-            complete: files.filter((f) => f.status === "downloaded").length,
+            complete: files.filter((f) =>
+              ["downloaded", "preserved"].includes(f.status),
+            ).length,
             bytes: files.reduce((n, f) => n + (f.bytes ?? 0), 0),
           },
         });

@@ -21,12 +21,28 @@ module was removed from Cascadeur's script directory after verification.
 
 1. Drag an original iPhone `.MOV`/`.MP4` onto **GVHMR.cmd** in the project folder.
    Double-click it without a video to repeat the bundled tennis sample.
-2. Wait for `Completed:` and open the new run's `recovery/exports` folder under
-   private Drive `Main/Motion Capture/GVHMR`. Each run gets a separate folder.
-3. Open `motion.blend` in Blender, or import `motion.fbx` into a **new** Cascadeur
-   scene. For a skeleton-only file, use **View > Switch Edit Modes** to display
-   joints if the viewport initially looks empty. The FBX contains source motion;
-   retargeting to Red/Black remains a separate character step.
+2. Wait for `Added to Motion Library:`, then open the printed URL or double-click
+   **Start-MotionLibrary.cmd**. Refresh an already open library page and select
+   **GVHMR** under **All sources**. The motion previews on Red automatically.
+3. Mark **I/O** for the passage, click **Copy to Cascadeur**, then select a Red
+   AutoPosing controller and the same-length destination interval in your
+   Cascadeur scene. Use **Edit > Retargeting paste**. This is the existing
+   [Motion Library workflow](motion-library.md), including its native rig
+   conversion limitations.
+
+The raw `motion.blend`, source-skeleton `motion.fbx`, parameters and preview
+videos are also saved under the run's `recovery/` folder in private Drive
+`Main/Motion Capture/GVHMR`. Each run gets a separate folder. For the raw
+skeleton in Cascadeur, **View > Switch Edit Modes** displays joints if the
+viewport initially looks empty. These raw files differ from the library's
+retargeted Red selection.
+
+If recovery succeeds but library registration fails, the launcher retains the
+completed motion and prints a retry command. For an existing run:
+
+```powershell
+node tools/import-gvhmr.mjs --run 'PRIVATE_COMPLETED_RUN_FOLDER' --title 'My dance'
+```
 
 No further restart or account step is needed on this PC. Start with one fully
 visible person and a fixed phone/tripod; the default camera setting is `static`.
@@ -206,10 +222,10 @@ Every run has a unique directory and preserves original input and earlier runs:
       fbx-verification.json
 ```
 
-Open `motion.blend` directly in Blender, or import `motion.fbx` into a **new**
-Cascadeur scene. The source skeleton is separate from the project's Red/Black
-rigs; retarget to the desired character before using its existing scene's
-animation workflow. These launchers never replace an existing character action
+For raw source motion, open `motion.blend` directly in Blender or import
+`motion.fbx` into a **new** Cascadeur scene. For a retargeted Red passage, use
+the Motion Library's **Copy to Cascadeur** action instead. These launchers
+never automatically paste into an artist scene or replace an existing character action
 or open/save over a live native project. Their generated files start at Blender
 frame 1 with original sample timing; no independent temporal scaling is applied.
 

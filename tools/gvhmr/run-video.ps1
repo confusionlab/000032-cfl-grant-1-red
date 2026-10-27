@@ -97,4 +97,23 @@ $completion = [ordered]@{ status = 'completed'; camera = $recovered.camera; requ
     nativeCascadeurSceneModified = $false }
 $completion | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $job 'completed.json') -Encoding UTF8
 Write-Host "Completed: $exportDir"
-Write-Host 'Open motion.blend in Blender, or import motion.fbx into a new Cascadeur scene. Original videos and previous projects are preserved.'
+$libraryConfig = Join-Path $repo 'local/mocap-config.json'
+if (Test-Path -LiteralPath $libraryConfig) {
+    # Use the same Red preview/range/native clipboard path as DanceDB/Mixamo.
+    # Registration failure must not discard the completed source recovery.
+    try {
+        $registrationText = & node (Join-Path $repo 'tools/import-gvhmr.mjs') --run $job
+        if ($LASTEXITCODE -ne 0) { throw 'Motion Library registration failed; see the error above.' }
+        $registration = $registrationText -join "`n" | ConvertFrom-Json
+        $completion['libraryId'] = $registration.id
+        $completion['libraryUrl'] = $registration.url
+        $completion | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $job 'completed.json') -Encoding UTF8
+        Write-Host "Added to Motion Library: $($registration.url)"
+        Write-Host 'Refresh the library, choose GVHMR under All sources, mark a range, and use Copy to Cascadeur.'
+    } catch {
+        Write-Warning "Motion is saved, but library registration is pending: $_"
+        Write-Host "Retry: node tools/import-gvhmr.mjs --run `"$job`""
+    }
+} else {
+    Write-Host 'Open motion.blend in Blender, or import motion.fbx into a new Cascadeur scene. Configure Motion Library to enable Red preview and Copy to Cascadeur.'
+}
