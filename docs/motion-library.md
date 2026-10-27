@@ -23,6 +23,11 @@ credits, review notes and usage link; their preview BVHs are explicitly marked
 as local derivatives. See [Mixamo import](mixamo-motion-import.md). A shortlist
 does not create an entry until the original FBX is downloaded and verified.
 
+**Duet samples** opens a separate synchronized two-person collection: two ballet
+captures and a waltz, with exact source-skeleton previews and paired FBX/BVH
+downloads. See [duet motion samples](duet-motion-samples.md). These are not yet
+retargeted onto Red and do not use the solo Copy to Cascadeur action.
+
 ## Browse and choose a passage
 
 Search names, performers and moods, or use the two filters. Select a motion to

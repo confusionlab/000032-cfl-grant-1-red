@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { AnimationClip } from "three";
 import { animatedGlb, trimMotion } from "../src/mocap/retarget.ts";
+import { readDuets, duetFile, publicDuets } from "./mocap-duets.mjs";
 import {
   readLibraryCatalog,
   resolvePrivate,
@@ -253,6 +254,21 @@ export async function createLibraryServer(
       }
       if (url.pathname === "/api/mocap/model") {
         await fileResponse(req, res, path.join(root, "model/red.glb"));
+        return;
+      }
+      if (url.pathname === "/api/mocap/duets") {
+        reply(200, publicDuets(await readDuets(root)));
+        return;
+      }
+      const duet = url.pathname.match(/^\/api\/mocap\/duets\/([A-Za-z0-9_-]+)\/(preview|bundle|fbx)$/);
+      if (duet) {
+        const entry = (await readDuets(root)).samples.find((s) => s.id === duet[1]);
+        const file = entry && duetFile(root, entry, duet[2]);
+        if (!file) {
+          reply(404, { error: "Unknown duet file" });
+          return;
+        }
+        await fileResponse(req, res, file);
         return;
       }
       if (url.pathname.startsWith("/api/mocap/motion/")) {

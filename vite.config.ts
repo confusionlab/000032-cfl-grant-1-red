@@ -31,6 +31,7 @@ export default defineConfig({
         studio: resolve("index.html"),
         animation: resolve("animation.html"),
         mocap: resolve("mocap.html"),
+        duets: resolve("duets.html"),
         cameraReview: resolve("camera-review.html"),
         cameraStills: resolve("camera-stills.html"),
         oilLab: resolve("oil-lab.html"),

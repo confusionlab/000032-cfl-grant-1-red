@@ -57,7 +57,7 @@ const badge = (entry: Entry) =>
   entry.tags.filter((t) => !["version", "2"].includes(t)).join(" · ") ||
   "Contemporary";
 $("#app").innerHTML = `<main class="library-app">
-  <header class="topbar"><a class="brand" href="/mocap.html"><span class="brand-mark">r<span>·</span></span><span>RED <span class="brand-light">/ MOTION LIBRARY</span></span></a><div class="top-meta"><span class="live-dot"></span><span id="collection-state">Connecting to your collection</span><a href="/" id="folder-link" title="Private library location">Private collection ↗</a></div></header>
+  <header class="topbar"><a class="brand" href="/mocap.html"><span class="brand-mark">r<span>·</span></span><span>RED <span class="brand-light">/ MOTION LIBRARY</span></span></a><div class="top-meta"><a href="/duets.html">Duet samples</a><span class="live-dot"></span><span id="collection-state">Connecting to your collection</span><a href="/" id="folder-link" title="Private library location">Private collection ↗</a></div></header>
   <aside class="library"><div class="library-heading"><div><span class="eyebrow">THE COLLECTION</span><h1>Find a movement.</h1></div><span class="count" id="count">—</span></div>
     <label class="search"><span>⌕</span><input id="search" type="search" placeholder="Search dance, mood, performer…" aria-label="Search motions"><kbd>/</kbd></label>
     <div class="filters"><select id="performer" aria-label="Filter by performer"><option value="">All performers</option></select><select id="mood" aria-label="Filter by mood"><option value="">All moods & styles</option></select><select id="source" aria-label="Filter by source"><option value="">All sources</option></select></div>
