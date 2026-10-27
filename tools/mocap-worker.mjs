@@ -5,9 +5,9 @@ import { AnimationClip } from "three";
 import { parseGlb, retargetBvh } from "../src/mocap/retarget.ts";
 
 try {
-  const { root, filename, id } = workerData;
+  const { root, sourcePath, id } = workerData;
   const model = await readFile(path.join(root, "model/red.glb"));
-  const text = await readFile(path.join(root, "originals", filename), "utf8");
+  const text = await readFile(sourcePath, "utf8");
   const { clip, info } = retargetBvh(text, parseGlb(model).document, id);
   const output = path.join(root, "preview-v1");
   await mkdir(output, { recursive: true });

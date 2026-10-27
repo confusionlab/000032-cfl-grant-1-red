@@ -12,6 +12,13 @@ interface SourceFile {
 }
 interface Entry {
   id: string;
+  title?: string;
+  description?: string;
+  source?: string;
+  sourceUrl?: string;
+  licenseUrl?: string;
+  credit?: string;
+  curation?: { reason: string };
   performer: string;
   dance: string;
   date: string;
@@ -46,17 +53,18 @@ const time = (frames: number, fps = 30) =>
   `${Math.floor(frames / fps / 60)}:${((frames / fps) % 60).toFixed(2).padStart(5, "0")}`;
 const human = (s: string) => s.replaceAll("_", " ").replace(/-0?1$/, "");
 const badge = (entry: Entry) =>
+  entry.title ||
   entry.tags.filter((t) => !["version", "2"].includes(t)).join(" · ") ||
   "Contemporary";
 $("#app").innerHTML = `<main class="library-app">
   <header class="topbar"><a class="brand" href="/mocap.html"><span class="brand-mark">r<span>·</span></span><span>RED <span class="brand-light">/ MOTION LIBRARY</span></span></a><div class="top-meta"><span class="live-dot"></span><span id="collection-state">Connecting to your collection</span><a href="/" id="folder-link" title="Private library location">Private collection ↗</a></div></header>
   <aside class="library"><div class="library-heading"><div><span class="eyebrow">THE COLLECTION</span><h1>Find a movement.</h1></div><span class="count" id="count">—</span></div>
     <label class="search"><span>⌕</span><input id="search" type="search" placeholder="Search dance, mood, performer…" aria-label="Search motions"><kbd>/</kbd></label>
-    <div class="filters"><select id="performer" aria-label="Filter by performer"><option value="">All performers</option></select><select id="mood" aria-label="Filter by mood"><option value="">All moods & styles</option></select></div>
+    <div class="filters"><select id="performer" aria-label="Filter by performer"><option value="">All performers</option></select><select id="mood" aria-label="Filter by mood"><option value="">All moods & styles</option></select><select id="source" aria-label="Filter by source"><option value="">All sources</option></select></div>
     <div class="library-tabs"><button id="all" class="active">All motions</button><button id="favorites">★ Favorites</button><button id="saved-tab">Saved ranges</button></div>
-    <div id="motion-list" class="motion-list" aria-label="Motion captures"></div><footer class="library-credit">Motion captured by University of Cyprus<br><a href="https://dancedb.cs.ucy.ac.cy/main/performances" target="_blank" rel="noreferrer">DanceDB · performer credits & license ↗</a></footer>
+    <div id="motion-list" class="motion-list" aria-label="Motion captures"></div><footer class="library-credit"><span id="source-credit">Original source credits retained</span><br><a id="source-license" href="https://dancedb.cs.ucy.ac.cy/main/performances" target="_blank" rel="noreferrer">Source &amp; usage terms</a></footer>
   </aside>
-  <section class="workspace"><div class="clip-heading"><div><span class="eyebrow" id="clip-performer">DANCE, THROUGH RED</span><h2 id="clip-title">Choose a motion</h2><p id="clip-subtitle">Original performances. A new point of view.</p></div><button id="favorite" class="icon-button" aria-label="Favorite this motion" title="Favorite this motion">☆</button></div>
+  <section class="workspace"><div class="clip-heading"><div><span class="eyebrow" id="clip-performer">DANCE, THROUGH RED</span><h2 id="clip-title">Choose a motion</h2><p id="clip-subtitle">Original performances. A new point of view.</p><p id="curation-note" class="curation-note" hidden></p></div><button id="favorite" class="icon-button" aria-label="Favorite this motion" title="Favorite this motion">☆</button></div>
     <div class="stage" id="stage"><canvas id="viewport" aria-label="Red motion preview"></canvas><div class="stage-label"><span class="live-dot"></span>RED / LIVE 3D</div><div class="view-tools"><button id="reset-view">Reset view</button><label><input type="checkbox" id="skeleton"> Skeleton</label><label><input type="checkbox" id="in-place"> In place</label></div><div id="loading" class="loading">Loading Red…</div><div class="stage-hint">Drag to orbit · Scroll to zoom</div></div>
     <section class="transport"><div class="playback"><div class="play-buttons"><button id="back" aria-label="Previous frame">‹</button><button id="play" class="play-button" aria-label="Play or pause" disabled>▶</button><button id="forward" aria-label="Next frame">›</button><output id="playhead-time">0:00.00</output><span class="muted" id="total-time">/ 0:00.00</span></div><div class="play-options"><label>Speed <select id="speed" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></label><label><input type="checkbox" id="loop" checked> Loop selection</label></div></div>
       <div class="timeline"><canvas id="motion-wave" aria-hidden="true"></canvas><div id="range-band"></div><div id="cursor"></div><input type="range" id="scrubber" min="0" max="1" value="0" step="1" aria-label="Playhead frame" disabled></div>
@@ -173,13 +181,25 @@ function renderList() {
   if (!catalog) return;
   const q = $<HTMLInputElement>("#search").value.toLowerCase(),
     performer = $<HTMLSelectElement>("#performer").value,
-    mood = $<HTMLSelectElement>("#mood").value;
+    mood = $<HTMLSelectElement>("#mood").value,
+    source = $<HTMLSelectElement>("#source").value;
   const matches = catalog.clips.filter(
     (c) =>
       (!q ||
-        [c.id, c.performer, ...c.tags].join(" ").toLowerCase().includes(q)) &&
+        [
+          c.id,
+          c.title ?? "",
+          c.description ?? "",
+          c.source ?? "DanceDB",
+          c.performer,
+          ...c.tags,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(q)) &&
       (!performer || c.performer === performer) &&
       (!mood || c.tags.includes(mood)) &&
+      (!source || (c.source ?? "DanceDB") === source) &&
       (tab !== "favorites" || favorites.has(c.id)),
   );
   $("#count").textContent = String(matches.length);
@@ -239,7 +259,20 @@ async function choose(entry: Entry, range?: SavedRange) {
   $("#loading").textContent = "Preparing this performance on Red…";
   $("#clip-performer").textContent = entry.performer.toUpperCase();
   $("#clip-title").textContent = range?.label ?? badge(entry);
-  $("#clip-subtitle").textContent = `${human(entry.id)} · ${entry.date}`;
+  $("#clip-subtitle").textContent = [
+    entry.description ?? human(entry.id),
+    entry.source,
+    entry.date,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  $("#curation-note").textContent = entry.curation?.reason ?? "";
+  $("#curation-note").hidden = !entry.curation;
+  $("#source-credit").textContent = entry.credit ?? entry.performer;
+  const sourceLink = $<HTMLAnchorElement>("#source-license");
+  sourceLink.href =
+    entry.licenseUrl ?? "https://dancedb.cs.ucy.ac.cy/main/performances";
+  sourceLink.textContent = `${entry.source ?? "DanceDB"} · source & usage terms ↗`;
   $("#favorite").textContent = favorites.has(entry.id) ? "★" : "☆";
   $("#favorite").setAttribute("aria-pressed", String(favorites.has(entry.id)));
   const video = entry.files.mp4 ?? entry.files.m4v ?? entry.files.avi;
@@ -284,7 +317,7 @@ async function choose(entry: Entry, range?: SavedRange) {
     applyPose();
     drawWave();
     status(
-      `${info!.mappedBones} joints retargeted · ${info!.sourceFps} fps capture · ${info!.fps} fps preview & export`,
+      `${info!.mappedBones} joints retargeted · ${info!.sourceFps} fps source · ${info!.fps} fps preview & export`,
     );
   } catch (error) {
     if (sequence === loadSequence) {
@@ -449,7 +482,7 @@ $("#save-range").onclick = () => {
   renderList();
   status("Range saved. Find it under Saved ranges.");
 };
-for (const id of ["search", "performer", "mood"])
+for (const id of ["search", "performer", "mood", "source"])
   $("#" + id).addEventListener(
     id === "search" ? "input" : "change",
     renderList,
@@ -605,6 +638,10 @@ async function bootstrap() {
     };
     for (const [id, values] of [
       ["performer", [...new Set(catalog.clips.map((c) => c.performer))].sort()],
+      [
+        "source",
+        [...new Set(catalog.clips.map((c) => c.source ?? "DanceDB"))].sort(),
+      ],
       [
         "mood",
         [...new Set(catalog.clips.flatMap((c) => c.tags))]

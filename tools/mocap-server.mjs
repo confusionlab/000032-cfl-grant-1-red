@@ -8,7 +8,13 @@ import { spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { AnimationClip } from "three";
 import { animatedGlb, trimMotion } from "../src/mocap/retarget.ts";
-import { parseCatalog } from "./dancedb-download.mjs";
+import {
+  readLibraryCatalog,
+  resolvePrivate,
+  sourceFilePath,
+  originalFiles,
+} from "./mocap-catalog.mjs";
+export { resolvePrivate } from "./mocap-catalog.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const CACHE = "preview-v1";
@@ -22,12 +28,6 @@ const TYPES = {
   ".c3d": "application/octet-stream",
   ".txt": "text/plain",
 };
-export function resolvePrivate(root, filename) {
-  const result = path.resolve(root, filename);
-  if (!result.startsWith(path.resolve(root) + path.sep))
-    throw new Error("Path is outside the library");
-  return result;
-}
 async function json(file) {
   return JSON.parse(await readFile(file, "utf8"));
 }
@@ -75,18 +75,7 @@ export async function createLibraryServer(
   const token = randomUUID();
   let exporting = false;
   async function catalog() {
-    const stored = await json(path.join(root, "catalog.json"));
-    // Parse clean visible text, not tooltip HTML, from the retained source.
-    const source = await json(
-      path.join(root, "provenance/contemporary-catalog.json"),
-    );
-    const clean = parseCatalog(source);
-    for (const c of clean) {
-      const old = stored.clips.find((s) => s.id === c.id);
-      for (const f of Object.keys(c.files))
-        if (old?.files[f]) Object.assign(c.files[f], old.files[f]);
-    }
-    return { ...stored, clips: clean };
+    return readLibraryCatalog(root);
   }
   async function motion(entry) {
     const dest = resolvePrivate(root, `${CACHE}/${entry.id}.json`);
@@ -101,7 +90,7 @@ export async function createLibraryServer(
           {
             workerData: {
               root,
-              filename: entry.files.bvh.filename,
+              sourcePath: sourceFilePath(root, entry.files.bvh),
               id: entry.id,
             },
           },
@@ -143,7 +132,15 @@ export async function createLibraryServer(
         id: entry.id,
         performer: entry.performer,
         tags: entry.tags,
-        source: entry.files.bvh,
+        source:
+          entry.files.bvh.role === "derived"
+            ? entry.files.fbx
+            : entry.files.bvh,
+        previewSource: entry.files.bvh,
+        sourceName: entry.source,
+        sourceUrl: entry.sourceUrl,
+        licenseUrl: entry.licenseUrl,
+        credit: entry.credit,
         start,
         end,
         frames: end - start + 1,
@@ -241,13 +238,7 @@ export async function createLibraryServer(
       }
       if (url.pathname === "/api/mocap/catalog") {
         const data = await catalog();
-        const files = [
-          ...new Map(
-            data.clips
-              .flatMap((c) => Object.values(c.files))
-              .map((f) => [f.filename, f]),
-          ).values(),
-        ];
+        const files = originalFiles(data.clips);
         reply(200, {
           ...data,
           library: root,
@@ -280,18 +271,14 @@ export async function createLibraryServer(
         const filename = decodeURIComponent(
           url.pathname.slice("/api/mocap/original/".length),
         );
-        const exists = (await catalog()).clips.some((c) =>
-          Object.values(c.files).some((f) => f.filename === filename),
-        );
-        if (!exists) {
+        const file = (await catalog()).clips
+          .flatMap((c) => Object.values(c.files))
+          .find((f) => f.filename === filename);
+        if (!file) {
           reply(404, { error: "Unknown original" });
           return;
         }
-        await fileResponse(
-          req,
-          res,
-          resolvePrivate(root, "originals/" + filename),
-        );
+        await fileResponse(req, res, sourceFilePath(root, file));
         return;
       }
       if (url.pathname === "/api/mocap/export" && req.method === "POST") {

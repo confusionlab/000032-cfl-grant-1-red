@@ -8,6 +8,149 @@ import {
 import { trimMotion, animatedGlb, parseGlb } from "../src/mocap/retarget.ts";
 import { parseCatalog, plain, catalogURL } from "../tools/dancedb-download.mjs";
 import { resolvePrivate } from "../tools/mocap-server.mjs";
+import {
+  mergeLibraryCatalog,
+  originalFiles,
+  sourceFilePath,
+} from "../tools/mocap-catalog.mjs";
+import { validateMixamoSelection } from "../tools/import-mixamo.mjs";
+import { verifyBvhSamples } from "../tools/mocap-bvh.mjs";
+
+test("import verification rejects timing or pose changes between FBX samples and viewer BVH", () => {
+  const text = `HIERARCHY
+ROOT Hips
+{
+OFFSET 0 1 0
+CHANNELS 6 Xposition Yposition Zposition Zrotation Yrotation Xrotation
+JOINT Spine
+{
+OFFSET 0 1 0
+CHANNELS 3 Zrotation Yrotation Xrotation
+End Site
+{
+OFFSET 0 1 0
+}
+}
+}
+MOTION
+Frames: 2
+Frame Time: 0.0333333333333333
+0 0 0 0 0 0 0 0 0
+1 0 0 0 0 0 0 0 0
+`;
+  const source = [
+    { Hips: [0, 1, 0], Spine: [0, 2, 0] },
+    { Hips: [1, 1, 0], Spine: [1, 2, 0] },
+  ];
+  assert(verifyBvhSamples(text, source).maxPositionErrorMeters < 1e-6);
+  assert.throws(() => verifyBvhSamples(text, source, 60), /timing/);
+  assert.throws(
+    () =>
+      verifyBvhSamples(text, [source[0], { ...source[1], Spine: [1, 2.1, 0] }]),
+    /differs/,
+  );
+});
+
+test("curated Mixamo imports retain their own credits and do not change DanceDB receipts", () => {
+  const raw = {
+    data: [
+      [
+        "7",
+        "",
+        "Contemporary Dance",
+        "A Dancer",
+        "2020-01-01",
+        "UCY",
+        "PhaseSpace",
+        "relaxed",
+        '<a href="/index.php/file/download/Measured.bvh">BVH</a>',
+      ],
+    ],
+  };
+  const stored = {
+    clips: [
+      {
+        id: "Measured",
+        files: { bvh: { sha256: "original-digest", bytes: 500 } },
+      },
+    ],
+  };
+  const mixamo = {
+    id: "Mixamo_108970901_Ballet_One",
+    source: "Mixamo",
+    title: "Ballet variation I",
+    credit: "Adobe Mixamo",
+    files: {
+      fbx: {
+        filename: "ballet.fbx",
+        path: "imports/mixamo/originals/ballet.fbx",
+        bytes: 700,
+      },
+      bvh: {
+        filename: "ballet.bvh",
+        path: "imports/mixamo/derived/ballet.bvh",
+        role: "derived",
+        bytes: 900,
+      },
+    },
+  };
+  const merged = mergeLibraryCatalog(stored, raw, {
+    schema: "motion-library-import-1",
+    clips: [mixamo],
+  });
+  assert.equal(merged.clips.length, 2);
+  assert.equal(merged.clips[0].files.bvh.sha256, "original-digest");
+  assert.equal(merged.clips[0].performer, "A Dancer");
+  assert.equal(merged.clips[1].credit, "Adobe Mixamo");
+  assert.equal(originalFiles(merged.clips).length, 2);
+  assert.equal(
+    originalFiles(merged.clips).reduce((n, f) => n + f.bytes, 0),
+    1200,
+  );
+  assert.throws(
+    () =>
+      mergeLibraryCatalog(stored, raw, {
+        schema: "motion-library-import-1",
+        clips: [mixamo, mixamo],
+      }),
+    /Duplicate/,
+  );
+  assert.throws(() =>
+    sourceFilePath("local/library", { path: "../../artist.blend" }),
+  );
+});
+
+test("Mixamo import requires reviewed originals with explicit sampling settings", () => {
+  const selection = {
+    id: "Mixamo_108970901_Ballet_One",
+    motionId: "108970901",
+    title: "Ballet variation I",
+    description: "Ballet Dance Variation One",
+    curation: { reason: "Reviewed turning phrase" },
+    file: "download.fbx",
+    sourceUrl: "https://www.mixamo.com/#/?query=ballet",
+    settings: { fps: 30, keyframeReduction: "none" },
+  };
+  assert.equal(validateMixamoSelection(selection), selection);
+  assert.throws(() =>
+    validateMixamoSelection({ ...selection, curation: undefined }),
+  );
+  assert.throws(() =>
+    validateMixamoSelection({
+      ...selection,
+      settings: { fps: 24, keyframeReduction: "none" },
+    }),
+  );
+  assert.throws(() =>
+    validateMixamoSelection({
+      ...selection,
+      sourceUrl: "https://other.example/file.fbx",
+    }),
+  );
+  assert.throws(() =>
+    validateMixamoSelection({ ...selection, id: "../../artist" }),
+  );
+});
 
 test("DanceDB preserves visible attribution without HTML tooltip content and deduplicates source takes", () => {
   const text =

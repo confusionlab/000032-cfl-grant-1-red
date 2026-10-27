@@ -17,6 +17,12 @@ SMPL derivatives require a separate account/license and are not part of this
 download. No creative assets, capture data, previews or native projects go to
 GitHub; source code and setup instructions do.
 
+Reviewed Mixamo FBX downloads can also be added to the same private library.
+Use the source filter to switch collections. Mixamo entries retain their own
+credits, review notes and usage link; their preview BVHs are explicitly marked
+as local derivatives. See [Mixamo import](mixamo-motion-import.md). A shortlist
+does not create an entry until the original FBX is downloaded and verified.
+
 ## Browse and choose a passage
 
 Search names, performers and moods, or use the two filters. Select a motion to

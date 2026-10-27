@@ -204,6 +204,14 @@ p {
   background: #211f23;
   border-color: #373137;
 }
+#source {
+  grid-column: 1 / -1;
+}
+.clip-heading .curation-note {
+  max-width: 58em;
+  line-height: 1.6;
+  color: #c5a8af;
+}
 .library-tabs {
   display: flex;
   padding: 0 17px;

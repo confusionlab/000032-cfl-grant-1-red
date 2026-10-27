@@ -2,25 +2,20 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import {
+  readLibraryCatalog,
+  sourceFilePath,
+  originalFiles,
+} from "./mocap-catalog.mjs";
 
 const root = path.resolve(process.argv[2]);
-const catalog = JSON.parse(
-  await readFile(path.join(root, "catalog.json"), "utf8"),
-);
-const files = [
-  ...new Map(
-    catalog.clips
-      .flatMap((c) => Object.values(c.files))
-      .map((f) => [f.filename, f]),
-  ).values(),
-];
+const catalog = await readLibraryCatalog(root);
+const files = originalFiles(catalog.clips);
 let bytes = 0;
 for (const file of files) {
   const hash = createHash("sha256");
   let size = 0;
-  for await (const chunk of createReadStream(
-    path.join(root, "originals", file.filename),
-  )) {
+  for await (const chunk of createReadStream(sourceFilePath(root, file))) {
     hash.update(chunk);
     size += chunk.length;
   }
