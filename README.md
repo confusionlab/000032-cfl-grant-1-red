@@ -7,6 +7,10 @@ Local checkout: `C:\Users\Kiha Ahn\Code\000032-cfl-grant-1-red`.
 
 ## Run locally
 
+For the private modern-dance browser and selected-range transfer to Cascadeur,
+run `Start-MotionLibrary.cmd`. Open <http://127.0.0.1:5180/mocap.html>.
+See [Red Motion Library](docs/motion-library.md) for setup and controls.
+
 Run `./Start-CustomPaint.ps1`, or `pnpm dev --port 5173 --strictPort` from this
 directory. Open http://127.0.0.1:5173/. The launcher uses the existing Codex Node
 runtime on this computer, or Node from PATH. First-time setup: `pnpm install`.
