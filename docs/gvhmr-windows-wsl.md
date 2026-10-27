@@ -1,46 +1,63 @@
 # GVHMR on the Windows RTX 5090 workstation
 
-**Status on 2026-10-27: Windows prerequisites installed; restart required.**
-The Windows PC is reachable and its NVIDIA RTX 5090 driver works. WSL 3.0.3
-(kernel 6.18.54.1-1, WSLg 1.0.79) is installed, and both VirtualMachinePlatform
-and Microsoft-Windows-Subsystem-Linux are enabled. The agent used the existing
-authenticated administrator SSH route through the Mac mini; the local agent
-token itself was not elevated. The Microsoft MSI returned success, and Windows
-reported a restart is required. No Windows restart was performed. Ubuntu and
-the Linux Python environment await that restart. Consequently Linux GPU
-acceleration and a real GVHMR sample video have **not** been verified.
+**Status on 2026-10-28: installed and verified on Windows host Kiha.**
+The dedicated Ubuntu environment runs GVHMR on the RTX 5090, including hardware
+overlay rendering. The bundled tennis video completed recovery and rendering
+in about 31 seconds, producing 312 frames at 30 fps. Blender's FBX round trip
+and a native Cascadeur import both passed across all 22 joints and every frame.
+A separate 10-bit HEVC MOV at 60 fps also completed the entire launcher flow,
+including calibration-sidecar preservation and normalization to 30 fps.
+That MOV was a codec fixture made from the sample, not an actual iPhone recording.
 
-All seven public downloads are complete and SHA256 verified: the WSL installer,
-Ubuntu image, uv, and four inference checkpoints. The WSL MSI has a valid
-Microsoft Corporation signature. A pinned upstream checkout and Git bundle are
-also retained privately. PowerShell/Bash syntax checks, four converter tests,
-independent Three.js BVH decoding and background Blender FBX round-trip checks
-passed on a **synthetic format fixture**. The fixture is not video inference or
-an SMPL-X body model. No live Blender scene, installed add-on, Cascadeur bridge
-or artist animation was changed. Existing Windows Python/Node environments and
-the NVIDIA display driver were preserved.
+All seven public downloads and the installed checkpoints are SHA256 verified.
+The user's official SMPL-X v1.1 archive and neutral model are installed, with
+original bytes and hashes retained privately. Existing Windows Python/Node
+environments, the NVIDIA display driver, artist scenes, installed Blender
+add-ons, upstream Cascadeur bridge 1.2.0 and `animation_roundtrip` were preserved.
+The native import test created a separate sample scene; its temporary diagnostic
+module was removed from Cascadeur's script directory after verification.
 
-## When back at the PC
+## Use it now
 
-1. **Save your work and restart Windows.** The WSL/Windows feature installation
-   is already complete on this PC. Then double-click **Setup-GVHMR.cmd normally**,
-   without choosing "Run as administrator": Ubuntu must belong to your everyday Windows account.
-   It imports a separate `GVHMR-Ubuntu-24.04` distro and installs the Linux stack.
-   On a fresh PC, the same launcher first asks for administrator consent to
-   install the staged WSL package/features and waits for a user-controlled restart.
-2. Register/login at [SMPL-X](https://smpl-x.is.tue.mpg.de/), review its terms,
-   then double-click **Authenticate-GVHMR.cmd**. Use the upstream terminal prompt
-   for your own account; do not put the password in chat or command arguments.
-   SMPL-X is required. The separate [SMPL](https://smpl.is.tue.mpg.de/) account is
-   optional for this workflow: it renders the native SMPL-X surface instead.
-   Skip SMPL when asked if you only have SMPL-X. Upstream stores credentials
-   privately inside Linux with mode 0600. No account was created or terms accepted
-   on your behalf.
-3. Double-click **GVHMR.cmd** to run the bundled tennis sample, or drag an iPhone
-   `.MOV`/`.MP4` onto **GVHMR.cmd** to process that video. The default assumes a
-   fixed camera. Results go to the private output folder in the local config.
+1. Drag an original iPhone `.MOV`/`.MP4` onto **GVHMR.cmd** in the project folder.
+   Double-click it without a video to repeat the bundled tennis sample.
+2. Wait for `Completed:` and open the new run's `recovery/exports` folder under
+   private Drive `Main/Motion Capture/GVHMR`. Each run gets a separate folder.
+3. Open `motion.blend` in Blender, or import `motion.fbx` into a **new** Cascadeur
+   scene. For a skeleton-only file, use **View > Switch Edit Modes** to display
+   joints if the viewport initially looks empty. The FBX contains source motion;
+   retargeting to Red/Black remains a separate character step.
 
-The setup can be re-run after the administrator/restart boundary. It preserves
+No further restart or account step is needed on this PC. Start with one fully
+visible person and a fixed phone/tripod; the default camera setting is `static`.
+
+## Recreate or repair the installation
+
+Run **Setup-GVHMR.cmd normally**, without choosing "Run as administrator", so
+the dedicated Ubuntu distribution belongs to your everyday Windows account.
+On a fresh PC the launcher requests administrator consent for Windows/WSL
+prerequisites and waits for a user-controlled restart before Linux setup.
+SMPL-X registration and review of its terms belong to the account holder.
+**Authenticate-GVHMR.cmd** uses upstream's private terminal prompt; skip the
+optional separate SMPL account, since this workflow renders native SMPL-X.
+Do not enter passwords in chat or command arguments. Upstream stores them
+inside Linux with mode 0600.
+
+The official automated SMPL-X download returned HTTP 401 despite saved login.
+The signed-in browser download worked. If this happens during a future setup,
+download **SMPL-X v1.1 (NPZ+PKL)** from the
+[official download page](https://smpl-x.is.tue.mpg.de/download.php), then run:
+
+```powershell
+wsl -d GVHMR-Ubuntu-24.04 -u kiha --exec /home/kiha/apps/gvhmr/.venv/bin/python /home/kiha/.local/lib/gvhmr-workflow/install_body_model.py --source '/mnt/c/Users/Kiha Ahn/Downloads/models_smplx_v1_1.zip'
+```
+
+The importer validates the neutral model, keeps the original archive and SHA256,
+and refuses to replace different existing weights. `Authenticate-GVHMR.cmd`
+checks whether the required model actually exists; upstream's zero exit code
+alone does not prove that its download succeeded.
+
+Setup can be re-run after the administrator/restart boundary. It preserves
 existing distributions and refuses to adopt a same-named distro without its own
 ownership receipt. It does not install Linux NVIDIA display drivers, change
 Windows PATH, alter a global execution policy, or edit `.wslconfig`. Python and
@@ -88,8 +105,9 @@ bin/gvhmr env record --torch cu128 --extras preproc
 
 Use `bin/gvhmr` or the installed venv executable for daily use. A bare `uv run`
 or `uv sync` can reset the selected CUDA backend; use `bin/gvhmr env sync` for
-repair. The installer verifies the upstream lock hash, keeps upstream source
-unmodified, and records installed Python/Ubuntu packages, the source commit,
+repair. The installer verifies the canonical Git blob's LF lock hash, independent
+of Windows checkout CRLF conversion, keeps upstream source unmodified, and
+records installed Python/Ubuntu packages, the source commit,
 uv version and measured GPU results under Linux `~/.local/share/gvhmr/`.
 
 ## GPU and sample verification
@@ -107,6 +125,13 @@ Device discovery alone is not considered GPU verification. GVHMR's defaults
 use the GPU for its expensive preprocessing and may use CPU for the smaller
 latency-bound prediction stage, as documented by the fork.
 
+On this WSL image Mesa otherwise selected llvmpipe. `wsl_render.py` selects
+D3D12/NVIDIA in the worker process and adapts the pinned renderer's context
+factory to explicit EGL. A GLX-first attempt after the diagnostic EGL context
+aborted inside Xlib, so a Python exception fallback alone was insufficient.
+The verified renderer is `D3D12 (NVIDIA GeForce RTX 5090)`. This adapter changes
+neither upstream source nor inference math nor global shell/display settings.
+
 Each successful recovery saves original parameters and compares the BVH's
 22-body-joint forward kinematics against a separate official SMPL-X forward
 pass across **every frame**. A background factory-empty Blender then imports
@@ -115,10 +140,22 @@ joint/frame again. More than 1 mm difference stops the conversion. A failed
 render leaves motion data intact and records the rendering problem.
 
 Only a completed recovery and passed FBX checks create `completed.json`.
-The current synthetic fixture passed with under `0.0005 mm` FBX position
-difference, but that is not evidence that the gated real inference works.
-Native Cascadeur import and character retargeting have not been tested for
-GVHMR output yet.
+Verified private runs on this PC:
+
+| Run                        | Evidence                                                                                                                                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `20261028-001938-c8f7c3a0` | Full `-Sample` launcher: 312 frames at 30 fps; recovery plus rendering 30.97 s; Blender 5.2.2 FBX error at most 0.0012 mm                                                                                          |
+| `20261028-001820-16842c2c` | Publication resumed from Linux run `20261028-001550-cb64d7ab`; native Cascadeur 2026.2.3 import checked all 312 frames/22 joints, maximum error 0.0032 mm; separate `exports/native-check/GVHMR-Sample.casc` saved |
+| `20261028-002614-027d888f` | 2-second, 60 fps, 10-bit `hvc1` MOV fixture; 60 output frames at 30 fps; calibration sidecar and original video preserved; rendered output and Blender FBX check passed                                            |
+
+The sample's side-by-side preview is
+`recovery/upstream/tennis_3_incam_global_horiz_smplx.mp4`.
+`cascadeur_probe.py` contains the optional native diagnostic used for this check;
+it imports into a new scene and compares the native centimeter coordinates to
+the source meters. It is not installed by the launchers and is not a bridge
+replacement. Its request includes the intended process ID and a new private
+output path. The native check verifies skeleton transfer, not character
+retargeting, AutoPhysics quality, or video-to-motion ground-truth accuracy.
 
 ## iPhone workflow
 
@@ -142,6 +179,11 @@ VGGT/DUSt3R camera packages are separate optional installs; they are not part of
 this initial setup. This is single-person recovery, not automatic synchronized
 two-person duet capture. Finger and facial animation are not recovered by the
 22-joint body export.
+
+The supplied tennis video has no focal metadata, so upstream used its focal
+heuristic. The MOV fixture's calibration numbers were explicitly synthetic
+test values. Process a real original iPhone recording to assess its camera
+metadata and recovery quality; that device-specific step has not been tested.
 
 Every run has a unique directory and preserves original input and earlier runs:
 
@@ -182,10 +224,21 @@ frame 1 with original sample timing; no independent temporal scaling is applied.
 - This PC's output: private Drive project `Main/Motion Capture/GVHMR`.
 
 The input is copied through a verified local Windows transfer cache, then Linux
-ext4. Completed results copy back through `\\wsl.localhost\GVHMR-Ubuntu-24.04\...`
-to Windows Drive. This avoids assuming streamed Drive's G: is mounted inside
-WSL, and keeps heavy preprocessing on ext4. Intermediate/transfer caches are
-retained for recovery, not silently deleted.
+ext4. Completed results are archived in Linux with input symlinks dereferenced,
+extracted on the local NTFS transfer cache, then copied as ordinary files to
+Drive. Streamed Drive does not support Windows tar's extended-path operations;
+G: need not be mounted inside WSL. Heavy preprocessing stays on ext4.
+Intermediate/transfer caches and failed runs are retained for recovery.
+
+If inference completed but publication was interrupted, republish its Linux
+run into a new output directory without repeating recovery:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/gvhmr/run-video.ps1 -ResumeRun 20261028-001550-cb64d7ab
+```
+
+Use the exact Linux run ID that has a `recovery.json`. Blender conversion and
+verification run again; previous results are preserved.
 
 This PC's ignored `local/gvhmr-config.json` is already prepared. On another
 Windows checkout, create the same two-field file with that machine's paths:
@@ -206,5 +259,5 @@ The WSL MSI signature is checked again immediately before privileged use.
 
 The Windows launchers and scripts are shared through Git. Installers, models,
 account data, video, generated motion, native scenes and machine-local reports
-remain private. SMPL-X registration/download is deliberately left to the user;
-no public copy or substitute body model is used to bypass that requirement.
+remain private. The official model was downloaded from the user's signed-in
+session after their registration/license step; no public substitute was used.

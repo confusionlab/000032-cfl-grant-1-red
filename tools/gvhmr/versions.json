@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "reviewed": "2026-10-27",
+  "reviewed": "2026-10-28",
   "repository": "https://github.com/ryanrudes/gvhmr",
   "commit": "e3876097a9c4d9c1758d058d9e70c64f0cdba4c4",
-  "uvLockSha256": "99fcbd75c8cf6e43f6fbddeab42125912c7edc23bfc3e0cb83b49e957d04204c",
+  "uvLockSha256": "c720c25620226561160bf77bc9342539e8c84d4dd19d4261a771ec43585f5ab6",
   "python": "3.12.12",
   "torchBackend": "cu128",
   "distro": "GVHMR-Ubuntu-24.04",

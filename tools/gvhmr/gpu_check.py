@@ -8,6 +8,8 @@ import torchvision
 
 
 def check():
+    from wsl_render import configure
+    configure()
     if not torch.cuda.is_available(): raise RuntimeError('WSL cannot run CUDA. Check the Windows driver and WSL2 GPU mapping.')
     capability = torch.cuda.get_device_capability(0)
     if capability != (12, 0): raise RuntimeError(f'Expected RTX 5090 / sm_120, got {capability}')

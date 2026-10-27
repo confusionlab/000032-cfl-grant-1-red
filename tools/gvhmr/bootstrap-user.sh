@@ -37,7 +37,7 @@ bin/gvhmr config set body_models "$gv_assets/body_models"
 bin/gvhmr config set scene "$gv_assets/scene"
 bin/gvhmr env record --torch cu128 --extras preproc
 mkdir -p "$gv_assets/checkpoints" "$gv_assets/body_models/smplx" "$gv_assets/body_models/smpl"
-cp -an "$stage_dir/checkpoints/." "$gv_assets/checkpoints/"
+cp -a --update=none "$stage_dir/checkpoints/." "$gv_assets/checkpoints/"
 python3 - "$source_dir/versions.json" "$gv_assets" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
