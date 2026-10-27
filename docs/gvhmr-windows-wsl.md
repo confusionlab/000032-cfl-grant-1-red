@@ -8,6 +8,10 @@ and a native Cascadeur import both passed across all 22 joints and every frame.
 A separate 10-bit HEVC MOV at 60 fps also completed the entire launcher flow,
 including calibration-sidecar preservation and normalization to 30 fps.
 That MOV was a codec fixture made from the sample, not an actual iPhone recording.
+The first real iPhone 14 Pro recording has now also passed: 1920x1080 H.264 MOV,
+about 47 seconds, 1,401 recovered frames. Kiha confirmed the 0.5x / 13 mm lens;
+the second run uses that explicit focal setting and is registered in the library
+as **GVHMR demo 1 (13 mm)**. The earlier heuristic run is retained separately.
 
 All seven public downloads and the installed checkpoints are SHA256 verified.
 The user's official SMPL-X v1.1 archive and neutral model are installed, with
@@ -164,6 +168,16 @@ Verified private runs on this PC:
 | `20261028-001820-16842c2c` | Publication resumed from Linux run `20261028-001550-cb64d7ab`; native Cascadeur 2026.2.3 import checked all 312 frames/22 joints, maximum error 0.0032 mm; separate `exports/native-check/GVHMR-Sample.casc` saved |
 | `20261028-002614-027d888f` | 2-second, 60 fps, 10-bit `hvc1` MOV fixture; 60 output frames at 30 fps; calibration sidecar and original video preserved; rendered output and Blender FBX check passed                                            |
 
+Real iPhone run `20261028-011140-e3217022` completed recovery/rendering in
+213.63 seconds: 1,401 frames at 30 fps, every source joint/frame verified,
+Blender FBX error at most 0.0016 mm, and the original video hash unchanged.
+The browser's frames 180–270 (6–9 seconds, 91 inclusive frames) were copied
+into Cascadeur on Red. All 65 Red joints/frames agree with the browser through
+the FBX/native reference route within 0.0029 mm. Native Quick Rig conversion
+adjusted that passage by up to 4.07 cm; the exact preview motion remains in
+`selection.fbx` and `Reference.casc`. The private selection is
+`Selections/07c492de-f72f-45ce-9168-927b6534cace`.
+
 The sample's side-by-side preview is
 `recovery/upstream/tennis_3_incam_global_horiz_smplx.mp4`.
 `cascadeur_probe.py` contains the optional native diagnostic used for this check;
@@ -183,6 +197,20 @@ read focal information. The fork normalizes orientation/frame rate to its
 `<video>.intrinsics.json` or `.intrinsics.npz` are copied alongside it. See the
 [camera metadata guide](https://github.com/ryanrudes/gvhmr/blob/e3876097a9c4d9c1758d058d9e70c64f0cdba4c4/docs/CAMERA_METADATA.md).
 
+If the MOV lacks focal metadata and you know its **35mm-equivalent** lens
+setting, supply it explicitly. For Kiha's confirmed 0.5x / 13 mm ultrawide:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/gvhmr/run-video.ps1 -Video 'C:\Videos\dance.mov' -FocalMm 13
+```
+
+This calls upstream's `f_mm` input, records the choice in recovery/selection
+receipts, and labels the library entry with the focal setting. Aperture is not
+an intrinsics input. A nominal lens setting remains an approximation of the
+effective video field of view; measured intrinsics/distortion require a real
+calibration sidecar. Changing focal length starts a new recovery, preserving
+the earlier run; `-ResumeRun` only republishes existing motion.
+
 Drag the original file onto `GVHMR.cmd`. For a rotating/moving phone, explicitly
 select SimpleVO instead:
 
@@ -197,9 +225,14 @@ two-person duet capture. Finger and facial animation are not recovered by the
 22-joint body export.
 
 The supplied tennis video has no focal metadata, so upstream used its focal
-heuristic. The MOV fixture's calibration numbers were explicitly synthetic
-test values. Process a real original iPhone recording to assess its camera
-metadata and recovery quality; that device-specific step has not been tested.
+heuristic. The MOV codec fixture's calibration numbers were explicitly synthetic.
+The real iPhone MOV also omitted focal metadata; its qualified run instead uses
+the user's confirmed 13 mm equivalent lens. All 1,401 saved intrinsics matrices
+were checked against upstream's nominal lens conversion: approximately
+661.891 pixels at 1920x1080, centered at (960, 540). This verifies the requested
+focal setting was applied, not physical motion accuracy or a measured lens crop/
+distortion calibration. Rendering, original-video preservation and automatic
+registration into the Red library all passed.
 
 Every run has a unique directory and preserves original input and earlier runs:
 

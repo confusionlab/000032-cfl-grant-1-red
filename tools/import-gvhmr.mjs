@@ -206,7 +206,12 @@ export async function importGvhmr(config, directory, title) {
   }
   const entry = prior ?? {
     id,
-    title: title || path.parse(recovered.sourceVideo).name.replaceAll("_", " "),
+    title:
+      title ||
+      path.parse(recovered.sourceVideo).name.replaceAll("_", " ") +
+        (recovered.focalMm35Equivalent
+          ? ` (${recovered.focalMm35Equivalent} mm)`
+          : ""),
     description: `Video motion recovered with GVHMR · ${recovered.sourceVideo}`,
     source: "GVHMR",
     sourceIds: [completed.sourceRun ?? runId],
@@ -228,6 +233,7 @@ export async function importGvhmr(config, directory, title) {
       sourceSha256: recovered.sourceSha256,
       gvhmrCommit: recovered.gvhmrCommit,
       camera: recovered.camera,
+      focalMm35Equivalent: recovered.focalMm35Equivalent,
       note: "22-joint body recovery; fingers remain in Red's rest pose. Native rig conversion may adjust poses.",
     },
   };

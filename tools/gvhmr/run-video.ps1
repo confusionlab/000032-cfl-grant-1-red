@@ -4,6 +4,7 @@ param(
     [switch]$Authenticate,
     [switch]$Doctor,
     [string]$ResumeRun,
+    [ValidateRange(0.1,1000)][Nullable[double]]$FocalMm,
     [ValidateSet('static', 'simplevo')][string]$Camera = 'static',
     [switch]$NoRender
 )
@@ -38,6 +39,7 @@ if ($Doctor) {
 if (-not $ResumeRun -and -not $Sample -and -not $Video) { throw 'Supply -Video <file.mov>, -Sample, or -ResumeRun <id>.' }
 if (($Sample -and $Video) -or ($ResumeRun -and ($Sample -or $Video))) { throw 'Choose a sample, a video, or a recovered run.' }
 if ($ResumeRun -and $ResumeRun -notmatch '^\d{8}-\d{6}-[a-f0-9]{8}$') { throw 'Use the exact completed Linux run ID.' }
+if ($ResumeRun -and $null -ne $FocalMm) { throw 'Changing focal length requires a new recovery, not -ResumeRun.' }
 if (-not (Test-Path -LiteralPath $config.blender)) { throw 'The configured Blender executable is unavailable.' }
 $job = Join-Path $config.outputRoot ((Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path $job | Out-Null
@@ -69,6 +71,7 @@ if ($ResumeRun) {
 }
 if (-not $ResumeRun) {
     $arguments = @($python, "$workflow/recover.py", '--video', $videoLinux, '--output', $workLinux, '--camera', $Camera)
+    if ($null -ne $FocalMm) { $arguments += @('--f-mm', $FocalMm.ToString([Globalization.CultureInfo]::InvariantCulture)) }
     if ($NoRender) { $arguments += '--no-render' }
     Invoke-Wsl $arguments
 }
@@ -92,6 +95,7 @@ $exportDir = Join-Path $job 'recovery/exports'
 if ($LASTEXITCODE -ne 0) { throw 'The recovered motion is saved, but Blender conversion did not pass; see the output above.' }
 $recovered = Get-Content -LiteralPath (Join-Path $job 'recovery/recovery.json') -Raw | ConvertFrom-Json
 $completion = [ordered]@{ status = 'completed'; camera = $recovered.camera; requestedSample = [bool]$Sample; directory = $job
+    focalMm35Equivalent = $recovered.focalMm35Equivalent
     sourceRun = $runId; resumed = [bool]$ResumeRun; sourceVideo = $recovered.sourceVideo
     sourcePreserved = $true; fbx = (Join-Path $exportDir 'motion.fbx'); blender = (Join-Path $exportDir 'motion.blend')
     nativeCascadeurSceneModified = $false }

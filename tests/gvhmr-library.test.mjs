@@ -144,6 +144,7 @@ test("import preserves verified bytes, is idempotent, and rejects altered recove
     const record = {
       status: "motion-recovered",
       sourceVideo: "test.mov",
+      focalMm35Equivalent: 13,
       sourceSha256: await sha256(path.join(source, "test.mov")),
       conversion: {
         frames: 2,
@@ -195,6 +196,8 @@ test("import preserves verified bytes, is idempotent, and rejects altered recove
     );
     assert.equal(manifest.clips.length, 1);
     assert.equal(manifest.clips[0].files.mov.sha256, record.sourceSha256);
+    assert.equal(manifest.clips[0].recovery.focalMm35Equivalent, 13);
+    assert.equal(manifest.clips[0].title, "Test recovery");
     await writeFile(path.join(exports, "motion.bvh"), "changed motion");
     await assert.rejects(importGvhmr(config, run), /BVH|source|motion/i);
     assert.equal(

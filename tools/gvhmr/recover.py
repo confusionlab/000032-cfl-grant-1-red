@@ -18,8 +18,11 @@ def main():
     parser.add_argument('--video', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--camera', choices=['static', 'simplevo'], default='static')
+    parser.add_argument('--f-mm', type=float, help='35mm-equivalent focal length, e.g. 13 for the confirmed ultrawide lens')
     parser.add_argument('--no-render', action='store_true')
     args = parser.parse_args()
+    if args.f_mm is not None and not .1 <= args.f_mm <= 1000:
+        parser.error('--f-mm must be a finite 35mm-equivalent focal length between 0.1 and 1000 mm')
     args.output.mkdir(parents=True, exist_ok=True)
     if (args.output/'motion.npz').exists(): raise ValueError('Use a new run directory; previous recovery is preserved')
     gpu = check_gpu()
@@ -35,8 +38,9 @@ def main():
         if sidecar.exists(): shutil.copy2(sidecar, staged_video.with_suffix(suffix))
     started = time.monotonic()
     pipeline = gvhmr.pipeline('human-motion-recovery')
+    lens = {'f_mm': args.f_mm} if args.f_mm is not None else {}
     result = pipeline(staged_video, static_camera=args.camera == 'static', camera='simplevo',
-                      flip_test=True, render=False, output_dir=args.output/'upstream')
+                      flip_test=True, render=False, output_dir=args.output/'upstream', **lens)
     result.save(args.output/'hmr4d_results.pt')
     result.save_npz(args.output/'motion.npz')
     # Independent official SMPL-X forward pass checks the portable FK conversion.
@@ -62,6 +66,7 @@ def main():
         for block in iter(lambda: stream.read(4*1024*1024), b''): digest.update(block)
     record = {'status': 'motion-recovered', 'sourceVideo': args.video.name, 'sourceSha256': digest.hexdigest(),
               'sourceBytes': args.video.stat().st_size, 'camera': args.camera,
+              'focalMm35Equivalent': args.f_mm,
               'gvhmrCommit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
               'elapsedSeconds': time.monotonic()-started, 'conversion': conversion,
               'renderPending': render_error, 'gpu': gpu}
