@@ -146,7 +146,7 @@ def export(root, meta, scene, rig):
     transfer.export_fbx(str(root / 'rest.fbx'))
 
 
-def import_rig(path, names, start, end):
+def import_rig(path, names, start, end, allow_hold=False, native_frames=None, expected_fps=None):
     before = set(bpy.data.objects)
     bpy.ops.import_scene.fbx(filepath=str(path), use_anim=True, anim_offset=0,
                              ignore_leaf_bones=False, automatic_bone_orientation=False)
@@ -156,10 +156,24 @@ def import_rig(path, names, start, end):
         raise ValueError('Returned skeleton does not match the sent character.')
     rig = matches[0]
     bounds = rig.animation_data.action.frame_range
-    if abs((bounds[1] - bounds[0]) - (end - start)) > .01:
-        raise ValueError('Cascadeur duration changed. Keep the sent clip length and import again.')
+    actual_span, expected_span = bounds[1] - bounds[0], end - start
+    actual_count = int(round(actual_span)) + 1
+    if expected_fps is not None:
+        scene = bpy.context.scene
+        imported_fps = scene.render.fps / scene.render.fps_base
+        if abs(imported_fps - expected_fps) > .0001:
+            raise ValueError(f'Frame rate changed: sent {expected_fps:g} fps, returned {imported_fps:g} fps. Restore the sent frame rate in Cascadeur.')
+    if native_frames is not None and actual_count != native_frames:
+        raise ValueError(f'Exported frame count differs from native animation: {actual_count} exported, {native_frames} in Cascadeur. Check export timing and frame rate.')
+    if actual_span > expected_span + .01 or (not allow_hold and abs(actual_span - expected_span) > .01):
+        raise ValueError(f'Clip length differs: sent {end-start+1} frames ({start}-{end}), returned {actual_count}. '
+                         'Longer returns cannot be truncated safely; keep the sent duration or send a longer Blender scene first.')
     shift = start - bounds[0]
     for curve in curves(rig):
+        # Playback bounds can extend beyond Cascadeur's actual animation data.
+        # Preserve authored timing and hold the last sample through that tail.
+        if allow_hold:
+            curve.extrapolation = 'CONSTANT'
         for p in curve.keyframe_points:
             p.co.x += shift
             p.handle_left.x += shift
@@ -168,25 +182,36 @@ def import_rig(path, names, start, end):
     return rig
 
 
-def retarget(root, meta, actual_path, scene, rig, output):
+def retarget(root, meta, actual_path, scene, rig, output, native_frames=None):
     start, end = meta['start'], meta['end']
     names = list(rig.data.bones.keys())
     info = next((info for info in meta.get('characters', []) if info['name'] == rig.name), None)
     remote = info['bones'] if info else {name: name for name in names}
-    actual = import_rig(actual_path, list(remote.values()), start, end)
-    baseline = import_rig(root / 'baseline.fbx', list(remote.values()), start, end)
+    actual = import_rig(actual_path, list(remote.values()), start, end, allow_hold=True,
+                        native_frames=native_frames, expected_fps=meta['fps'])
+    returned_count = int(round(actual.animation_data.action.frame_range[1] - actual.animation_data.action.frame_range[0])) + 1
+    baseline = import_rig(root / 'baseline.fbx', list(remote.values()), start, end, expected_fps=meta['fps'])
     ordered = sorted(rig.pose.bones, key=lambda b: len(b.parent_recursive))
-    samples, previous = [], {}
+    samples, previous, held_world = [], {}, {}
+    last_authored = start + returned_count - 1
     for frame in range(start, end + 1):
         scene.frame_set(frame)
         bpy.context.view_layer.update()
         desired, values = {}, {}
         inverse = rig.matrix_world.inverted_safe()
         for bone in ordered:
-            a = actual.matrix_world @ actual.pose.bones[remote[bone.name]].matrix
-            b = baseline.matrix_world @ baseline.pose.bones[remote[bone.name]].matrix
-            source = rig.matrix_world @ bone.matrix
-            desired[bone.name] = inverse @ a @ b.inverted_safe() @ source
+            if frame > last_authored:
+                # Hold the calibrated result too: subsequent original blocking
+                # or parent motion must not leak back into the padded tail.
+                desired[bone.name] = inverse @ held_world[bone.name]
+            else:
+                a = actual.matrix_world @ actual.pose.bones[remote[bone.name]].matrix
+                b = baseline.matrix_world @ baseline.pose.bones[remote[bone.name]].matrix
+                source = rig.matrix_world @ bone.matrix
+                world = a @ b.inverted_safe() @ source
+                desired[bone.name] = inverse @ world
+                if frame == last_authored:
+                    held_world[bone.name] = world.copy()
             args = {'matrix': desired[bone.name], 'matrix_local': bone.bone.matrix_local, 'invert': True}
             if bone.parent:
                 args.update(parent_matrix=desired[bone.parent.name], parent_matrix_local=bone.parent.bone.matrix_local)
@@ -239,7 +264,8 @@ def retarget(root, meta, actual_path, scene, rig, output):
                 curve.update()
     bpy.data.libraries.write(str(output), {action}, fake_user=True)
     return {'action': action.name, 'slot': rig.animation_data.action_slot.identifier,
-            'frames': end - start + 1, 'library': str(output)}
+            'frames': end - start + 1, 'returned_frames': returned_count,
+            'held_frames': end-start+1-returned_count, 'library': str(output)}
 
 
 def run(job):
@@ -258,12 +284,14 @@ def run(job):
             actions = []
             for info in meta['characters']:
                 result = retarget(root, meta, answer['file'], scene, scene.objects[info['name']],
-                                  output.with_name(output.stem + '-' + info['prefix'] + '.blend'))
-                actions.append(dict(rig=info['name'], action=result['action'], slot=result['slot']))
+                                  output.with_name(output.stem + '-' + info['prefix'] + '.blend'),
+                                  native_frames=answer.get('frames'))
+                actions.append(dict(rig=info['name'], action=result['action'], slot=result['slot'],
+                                    returned_frames=result['returned_frames'], held_frames=result['held_frames']))
             bpy.data.libraries.write(str(output), {bpy.data.actions[p['action']] for p in actions}, fake_user=True)
             answer.update(actions=actions, library=str(output))
         else:
-            answer.update(retarget(root, meta, answer['file'], scene, rig, output))
+            answer.update(retarget(root, meta, answer['file'], scene, rig, output, native_frames=answer.get('frames')))
     return answer
 
 

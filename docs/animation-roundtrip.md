@@ -2,7 +2,7 @@
 
 Installed on Kiha's Windows PC on 2026-10-26. Blender 5.2.2 LTS, Cascadeur
 2026.2.3, unmodified upstream `nemethar/cascadeur-bridge` 1.2.0. The separate
-**Animation Roundtrip 0.2.0** companion automates the project workflow; it does
+**Animation Roundtrip 0.2.1** companion automates the project workflow; it does
 not reinstall the historical patched bridge or scene companion.
 Updated to support both characters together on 2026-10-27.
 
@@ -22,8 +22,12 @@ single selection still uses the existing single-character workflow. Selecting a
 rig and several of its meshes counts as one character; selection order does not
 matter. The displayed frame range always uses Blender's
 scene Start/End, including when a shorter playback Preview Range is enabled.
-Keep the clip's length unchanged in Cascadeur. Import Back bakes the entire scene
-interval; use a separate scene/file for a separate animation clip. Preview-only
+Shorter native animation data returns at its original speed, with the final pose
+held through the remainder of the sent scene. A longer return is rejected with
+the exact expected/actual frame counts to avoid silently dropping edits. Changing
+Cascadeur's playback boundary alone does not extend its actual animation data.
+Import Back bakes the entire scene interval; use a separate scene/file for a
+separate animation clip. Preview-only
 partial returns are intentionally unsupported because pose edits can otherwise
 affect interpolation outside a short interval.
 
@@ -69,7 +73,7 @@ animation edits in both applications.
 The current qualified input is a local project Mixamo FK character. Constraints,
 drivers, active NLA tracks, curve modifiers and other skeletons are rejected
 instead of silently baking an unsupported live rig. Geometry/material editing,
-camera transfer, arbitrary rig retargeting, changed clip duration and merging
+camera transfer, arbitrary rig retargeting, stretching clips to fit, and merging
 simultaneous edits are outside this workflow. These tests do not diagnose the
 earlier Cascadeur playback complaint or validate AutoPhysics behavior itself.
 
@@ -130,6 +134,14 @@ that cancels against its own calibration. Private reports are under
 `Bridge Validation/group-20261027-080609`.
 The schema-1 single-character send, control edit, repeated return and conflict
 checks also passed after this update (maximum unchanged error **0.047 mm**).
+
+The 0.2.1 duration repair was verified against Kiha's actual 207-frame edited
+return and its original 2,180-frame baseline: all authored frames retain their
+timing, the final pose holds for the remaining 1,973 frames with zero measured
+tail drift, and the unselected character is unchanged. A separate FBX regression
+checks held tails, strict baseline length, longer-clip rejection, frame-rate
+mismatch and native/exported frame-count mismatch. Run it in an empty background
+Blender with `tests/blender/animation_roundtrip_duration.py -- REPOSITORY`.
 
 `tests/blender/animation_group_e2e.py` takes `-- REPOSITORY TEST_CASCADEUR_EXE
 [FRAME_COUNT]`. The default six-frame case checks independent rig ownership,

@@ -73,9 +73,22 @@ def run(_scene):
         if request.get('expected_pid') and request['expected_pid'] != os.getpid():
             raise RuntimeError('Request reached a different Cascadeur instance; no project was modified.')
         if request.get('operation') == 'capabilities':
-            client.send_message({'status': 'completed', 'version': [0, 2, 0],
+            client.send_message({'status': 'completed', 'version': [0, 2, 1],
                                  'schemas': ['animation-roundtrip-1', 'animation-roundtrip-2'], 'pid': os.getpid()})
             return  # Read-only deployment check; no project is selected, saved or closed.
+        if request.get('operation') == 'timing':
+            root = Path(request['revision']).resolve()
+            manager = csc.app.get_application().get_scene_manager()
+            matches = [s for s in manager.scenes() if s.get_path_name() and
+                       Path(s.get_path_name()).resolve() == root / 'Animation.casc']
+            if len(matches) != 1:
+                raise ValueError('Open the linked Cascadeur project to inspect its timing.')
+            target = matches[0]
+            boundary = target.animation_boundary()
+            client.send_message({'status': 'completed', 'frames': target.domain_scene().model_viewer().data_viewer().get_animation_size(),
+                                 'boundary': {key: getattr(boundary, key) for key in
+                                              ('first_frame', 'last_frame', 'first_visible_frame', 'last_visible_frame')}})
+            return
         root = Path(request['revision']).resolve()
         meta = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
         assert meta['schema'] in {'animation-roundtrip-1', 'animation-roundtrip-2'}

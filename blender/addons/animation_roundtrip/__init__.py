@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Two buttons around the unmodified upstream Cascadeur Bridge 1.2.0."""
 bl_info = {'name': 'Animation Roundtrip', 'author': 'Confusion Lab',
-           'version': (0, 2, 0), 'blender': (5, 2, 0),
+           'version': (0, 2, 1), 'blender': (5, 2, 0),
            'location': 'View3D > Sidebar > Animation', 'category': 'Animation'}
 
 import importlib
@@ -176,7 +176,10 @@ def finish(job):
                     bpy.data.actions.remove(action)
             scene.frame_set(scene.frame_current, subframe=scene.frame_subframe)
             raise
-        _status = 'Imported. Previous action kept. Save Blender normally.'
+        held = max((p.get('held_frames', 0) for p in plans), default=0)
+        held = max(held, answer.get('held_frames', 0))
+        _status = (f'Imported. Final pose held for {held} remaining frames. Save Blender normally.' if held else
+                   'Imported. Previous action kept. Save Blender normally.')
     else:
         write_json(job['receipt'], current)
         _status = 'Ready in Cascadeur. Animate, then click Import Back.'
