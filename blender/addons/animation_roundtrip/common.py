@@ -14,7 +14,7 @@ def curves(rig):
             if anim.action_slot and bag.slot_handle == anim.action_slot.handle for c in bag.fcurves]
 
 
-def fingerprint(scene, rig):
+def legacy_fingerprint(scene, rig):
     """Include the entire action and parent chain; cursor/selection are irrelevant."""
     import array
     digest = hashlib.sha256()
@@ -46,6 +46,108 @@ def fingerprint(scene, rig):
                 digest.update(values.tobytes())
         obj = obj.parent
     return digest.hexdigest()
+
+
+PLACEMENT_PATHS = {'location', 'rotation_euler', 'rotation_quaternion', 'rotation_axis_angle',
+                   'scale', 'delta_location', 'delta_rotation_euler',
+                   'delta_rotation_quaternion', 'delta_scale'}
+
+
+def fingerprint(scene, rig):
+    """Guard bone motion/rest/timing, independently of object placement."""
+    import array
+    digest = hashlib.sha256()
+    def add(value):
+        digest.update(json.dumps(value, sort_keys=True).encode())
+    add([scene.name, scene.render.fps, scene.render.fps_base, scene.frame_start, scene.frame_end])
+    add([(b.name, b.parent.name if b.parent else None, list(map(list, b.matrix_local))) for b in rig.data.bones])
+    guarded = [c for c in curves(rig) if c.data_path not in PLACEMENT_PATHS]
+    animated = {c.data_path for c in guarded}
+    add([(b.name, b.rotation_mode, {p: list(getattr(b, p)) for p in
+          ('location', 'rotation_euler', 'rotation_quaternion', 'rotation_axis_angle', 'scale')
+          if b.path_from_id(p) not in animated}) for b in rig.pose.bones])
+    for c in sorted(guarded, key=lambda c: (c.data_path, c.array_index)):
+        add([c.data_path, c.array_index, c.extrapolation,
+             [(p.interpolation, p.handle_left_type, p.handle_right_type) for p in c.keyframe_points]])
+        for prop in ('co', 'handle_left', 'handle_right'):
+            values = array.array('f', [0]) * (len(c.keyframe_points) * 2)
+            c.keyframe_points.foreach_get(prop, values)
+            digest.update(values.tobytes())
+    return digest.hexdigest()
+
+
+def legacy_group_fingerprint(scene, rigs):
+    rigs = sorted(rigs, key=lambda rig: rig.name)
+    if len(rigs) == 1:
+        return legacy_fingerprint(scene, rigs[0])
+    return hashlib.sha256(json.dumps([(r.name, legacy_fingerprint(scene, r)) for r in rigs]).encode()).hexdigest()
+
+
+def channelbags(action, slot):
+    return [bag for layer in action.layers for strip in layer.strips if strip.type == 'KEYFRAME'
+            for bag in strip.channelbags if bag.slot_handle == slot.handle]
+
+
+def pose_defaults(rigs):
+    return {r.name: {b.name: {p: tuple(getattr(b, p)) for p in
+            ('location', 'rotation_euler', 'rotation_quaternion', 'rotation_axis_angle', 'scale')}
+            for b in r.pose.bones} for r in rigs}
+
+
+def restore_pose_defaults(rigs, values):
+    for rig in rigs:
+        for bone in rig.pose.bones:
+            for prop, value in values[rig.name][bone.name].items():
+                setattr(bone, prop, value)
+
+
+def relative_action(old, old_slot, returned, returned_slot):
+    """Keep the live action's object channels; replace only its bone channels."""
+    if not old or not old_slot:
+        for bag in channelbags(returned, returned_slot):
+            for curve in list(bag.fcurves):
+                if curve.data_path in PLACEMENT_PATHS:
+                    bag.fcurves.remove(curve)
+        return returned, returned_slot
+    candidate = old.copy()
+    try:
+        candidate.name = returned.name + ' · Relative'
+        slot = candidate.slots[old_slot.identifier]
+        bags = channelbags(candidate, slot)
+        if not bags:
+            layer = candidate.layers.new('Relative animation')
+            strip = layer.strips.new(type='KEYFRAME')
+            bags = [strip.channelbag(slot, ensure=True)]
+        for bag in bags:
+            for curve in list(bag.fcurves):
+                if curve.data_path.startswith('pose.bones['):
+                    bag.fcurves.remove(curve)
+        destination = bags[0]
+        for bag in channelbags(returned, returned_slot):
+            for source in bag.fcurves:
+                if not source.data_path.startswith('pose.bones['):
+                    continue
+                curve = destination.fcurves.new(source.data_path, index=source.array_index,
+                                                 group_name=source.group.name if source.group else '')
+                curve.extrapolation = source.extrapolation
+                curve.auto_smoothing = source.auto_smoothing
+                curve.mute = source.mute
+                import array
+                count = len(source.keyframe_points)
+                curve.keyframe_points.add(count)
+                for prop, width, code in [('co', 2, 'f'), ('interpolation', 1, 'i'), ('easing', 1, 'i'),
+                                          ('type', 1, 'i'), ('amplitude', 1, 'f'), ('back', 1, 'f'),
+                                          ('period', 1, 'f'), ('handle_left_type', 1, 'i'),
+                                          ('handle_right_type', 1, 'i'), ('handle_left', 2, 'f'), ('handle_right', 2, 'f')]:
+                    values = array.array(code, [0]) * (count * width)
+                    source.keyframe_points.foreach_get(prop, values)
+                    curve.keyframe_points.foreach_set(prop, values)
+                curve.update()
+        return candidate, slot
+    except Exception:
+        import bpy
+        bpy.data.actions.remove(candidate)
+        raise
 
 
 def validate(rig):

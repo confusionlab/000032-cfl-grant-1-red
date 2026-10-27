@@ -113,7 +113,31 @@ try:
     reopened, _ = click('send')
     assert reopened['operation'] == 'open' and reopened['current']['revision'] == str(root)
     assert file_hash == hashlib.sha256((root / 'Animation.casc').read_bytes()).hexdigest()
+    # Placement changes AFTER Send must keep the shared native link usable.
+    pose_signature = workflow.group_fingerprint(scene, rigs)
+    for index, rig in enumerate(rigs):
+        empty = bpy.data.objects.new('Post-send placement ' + str(index), None)
+        scene.collection.objects.link(empty)
+        empty.location = (index * 4 + 2, -3, 1)
+        empty.rotation_euler.z = .3 * (index + 1)
+        empty.scale = (1.2, 1.2, 1.2)
+        rig.parent = empty
+        rig.rotation_mode = 'XYZ'
+        rig.rotation_euler.z += .2
+        for frame, x in [(scene.frame_start, 1.0), (scene.frame_end, 2.0)]:
+            rig.location.x = x
+            rig.keyframe_insert('location', frame=frame)
+    assert workflow.group_fingerprint(scene, rigs) == pose_signature
+    objects = set(bpy.data.objects)
+    before = pose_samples(scene, rigs, frames)
+    placement_curves = {r.name: [(c.data_path, c.array_index, [tuple(p.co) for p in c.keyframe_points])
+                                for c in workflow.common.curves(r) if c.data_path in workflow.common.PLACEMENT_PATHS]
+                        for r in rigs}
     click('return')
+    for rig in rigs:
+        assert placement_curves[rig.name] == [(c.data_path, c.array_index, [tuple(p.co) for p in c.keyframe_points])
+                                             for c in workflow.common.curves(rig) if c.data_path in workflow.common.PLACEMENT_PATHS]
+    report['placement_preserved'] = True
     unchanged = pose_samples(scene, rigs, frames)
     report['unchanged'] = differences(before, unchanged)
     assert close_enough(report['unchanged'])
@@ -174,7 +198,7 @@ try:
         workflow.write_json = writer
     assert actions == [r.animation_data.action for r in rigs] and action_set == set(bpy.data.actions)
     report['atomic_slot_and_receipt_rollback'] = True
-    curve = workflow.common.curves(rigs[1])[0]
+    curve = next(c for c in workflow.common.curves(rigs[1]) if c.data_path.startswith('pose.bones['))
     curve.keyframe_points[0].co.y += .1
     curve.update()
     actions = [r.animation_data.action for r in rigs]

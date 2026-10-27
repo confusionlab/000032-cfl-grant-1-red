@@ -16,7 +16,7 @@ import numpy as np
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import curves, write_json
+from common import curves, write_json, group_fingerprint, legacy_group_fingerprint
 
 
 def exact(client, count):
@@ -268,6 +268,62 @@ def retarget(root, meta, actual_path, scene, rig, output, native_frames=None):
             'held_frames': end-start+1-returned_count, 'library': str(output)}
 
 
+def legacy_pose_references(root, scene, rigs, source_signature, applied_signature):
+    """Recover verifiable pose-only signatures from existing private backups."""
+    if legacy_group_fingerprint(scene, rigs) != source_signature:
+        raise ValueError('The original transfer backup does not match its receipt. Restore the matching snapshot first.')
+    references = {'source': group_fingerprint(scene, rigs), 'applied': None}
+    if not applied_signature:
+        return references
+    originals = [(rig, rig.animation_data.action if rig.animation_data else None,
+                  rig.animation_data.action_slot if rig.animation_data else None) for rig in rigs]
+    # Evaluating a dense returned action overwrites unkeyed pose defaults too.
+    # Restoring only the action would contaminate the original calibration pose.
+    pose_state = {rig.name: {bone.name: {p: tuple(getattr(bone, p)) for p in
+                  ('location', 'rotation_euler', 'rotation_quaternion', 'rotation_axis_angle', 'scale')}
+                  for bone in rig.pose.bones} for rig in rigs}
+    frame, subframe = scene.frame_current, scene.frame_subframe
+    for path in sorted(root.glob('result-*.json'), reverse=True):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if data.get('status') != 'completed' or not data.get('library') or not Path(data['library']).is_file():
+            continue
+        plans = data.get('actions', [dict(rig=rigs[0].name, action=data.get('action'), slot=data.get('slot'))])
+        if {p['rig'] for p in plans} != {r.name for r in rigs} or not all(p.get('action') and p.get('slot') for p in plans):
+            continue
+        by_rig = {p['rig']: p for p in plans}
+        loaded = []
+        try:
+            with bpy.data.libraries.load(data['library'], link=False) as (source, target):
+                names = [by_rig[r.name]['action'] for r in rigs]
+                if not set(names).issubset(source.actions):
+                    continue
+                target.actions = names
+            loaded = list(target.actions)
+            for rig, action in zip(rigs, loaded):
+                rig.animation_data_create()
+                rig.animation_data.action = action
+                rig.animation_data.action_slot = action.slots[by_rig[rig.name]['slot']]
+            scene.frame_set(frame, subframe=subframe)
+            if legacy_group_fingerprint(scene, rigs) == applied_signature:
+                references['applied'] = group_fingerprint(scene, rigs)
+                references['applied_result'] = str(path)
+                break
+        finally:
+            for rig, action, slot in originals:
+                rig.animation_data_create()
+                rig.animation_data.action = action
+                if slot:
+                    rig.animation_data.action_slot = slot
+                for bone in rig.pose.bones:
+                    for prop, value in pose_state[rig.name][bone.name].items():
+                        setattr(bone, prop, value)
+            for action in loaded:
+                if action:
+                    bpy.data.actions.remove(action)
+            scene.frame_set(frame, subframe=subframe)
+    return references
+
+
 def run(job):
     root = Path(job['revision'])
     meta = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
@@ -275,9 +331,18 @@ def run(job):
     scene = bpy.data.scenes[meta['scene']]
     bpy.context.window.scene = scene
     rig = scene.objects[meta['rig']]
+    references = None
+    if job.get('verify_legacy_pose'):
+        rigs = [scene.objects[i['name']] for i in meta['characters']] if 'characters' in meta else [rig]
+        references = legacy_pose_references(root, scene, rigs, job['legacy_source_signature'],
+                                             job.get('legacy_applied_signature'))
+        if job['pose_signature'] not in {references['source'], references['applied']}:
+            raise ValueError('Blender bone animation changed since Send. Placement is allowed; newer bone edits are protected.')
     if job['operation'] == 'prepare':
         export(root, meta, scene, rig)
     answer = request(job['executable'], job['operation'], root)
+    if references:
+        answer['pose_references'] = references
     if job['operation'] == 'return':
         output = Path(job['result']).with_suffix('.blend')
         if 'characters' in meta:

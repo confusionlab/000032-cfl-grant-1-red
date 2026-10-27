@@ -2,7 +2,7 @@
 
 Installed on Kiha's Windows PC on 2026-10-26. Blender 5.2.2 LTS, Cascadeur
 2026.2.3, unmodified upstream `nemethar/cascadeur-bridge` 1.2.0. The separate
-**Animation Roundtrip 0.2.1** companion automates the project workflow; it does
+**Animation Roundtrip 0.3.0** companion automates the project workflow; it does
 not reinstall the historical patched bridge or scene companion.
 Updated to support both characters together on 2026-10-27.
 
@@ -36,7 +36,7 @@ unchanged Blender animation reopens its existing native project. Each exact
 selection set has its own link: selecting only Red does not import a Red+Black
 group. Keep both selected when returning their shared scene. If you change
 the Blender blocking, Send creates a **new revision** and retains the previous
-Cascadeur project. Import Back refuses to replace newer Blender edits; send the
+Cascadeur project. Import Back refuses to replace newer Blender bone edits; send the
 new blocking first instead. Do not expect automatic merging of simultaneous
 animation edits in both applications.
 
@@ -64,7 +64,7 @@ animation edits in both applications.
   native artist projects are never saved, closed or imported over by this command.
 - Native requests verify the intended Cascadeur process before changing any
   project, so a second installation cannot silently receive a transfer.
-- Blender changes during an in-flight return stop assignment. The calculated
+- Bone animation or timing changes during an in-flight return stop assignment. The calculated
   return stays on disk for recovery. Failed jobs leave the previous action active.
 - Transfers, source snapshots, logs and backups live in **Animation Transfers**
   beside the creative `.blend`, in private Drive. Keep that entire folder with
@@ -110,6 +110,40 @@ or append its action from the revision snapshot. Open an earlier native revision
 or `Backups/*.casc` as a separate file. Keep the current file before recovery.
 Job logs and `result-*.json` beside the snapshot contain a failed operation's full
 error; the sidebar shows its last error line. Original files remain the authority.
+
+## Armature placement after Send
+
+You can move, rotate or scale the armature in Blender, add an Empty parent, move
+that parent, or key the armature's object transforms after sending. **Import Back
+keeps that placement and imports the bone motion relative to the armature.** You
+do not need to resend just to import after a placement change. The bone-edit guard
+still checks bone curves/defaults, skeleton rest data, scene range and frame rate.
+Constraints, drivers and active NLA remain subject to the FK preflight above.
+
+The imported action is merged into a copy of the live action: only bone curves
+are replaced, while object transform curves and parent objects remain intact.
+Placement can also change while an import is in flight. Previous actions are
+retained, and both characters roll back together on a failed import.
+
+Existing 0.1/0.2 links migrate on their first return. A background copy verifies
+the original snapshot and the last applied action backup before accepting its
+pose-only signature; it never guesses that edited bone animation is unchanged.
+Keep the private snapshot, result libraries and receipt together. Verification
+happens before any native save/export. **Import Back** accepts placement changes
+on the existing link. Moving in Blender does not reposition an already-open
+Cascadeur scene: its bone motion is interpreted in the original sent coordinate
+frame, then applied within the armature's current Blender placement.
+
+Verified with the real single-character 2,180-frame legacy transfer and a legacy
+two-character transfer: translated/rotated/scaled Empty parents, keyed armature
+placement, existing-link migration, repeated imports and placement changes during
+return all passed with zero measured local-pose error. A shared native two-rig
+round trip also passed after both armatures were moved and reparented after Send
+(maximum unchanged world-position error 0.038 mm). Bone conflicts and atomic
+rollback still pass. First-return failure tests also restore unkeyed pose defaults.
+`tests/blender/animation_roundtrip_placement.py` runs against a private legacy
+revision's `snapshot.blend` with `-- REPOSITORY`; native transport is replaced by
+its saved export so artist Cascadeur projects remain untouched.
 
 ## Verification on this PC
 

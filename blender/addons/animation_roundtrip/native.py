@@ -73,7 +73,7 @@ def run(_scene):
         if request.get('expected_pid') and request['expected_pid'] != os.getpid():
             raise RuntimeError('Request reached a different Cascadeur instance; no project was modified.')
         if request.get('operation') == 'capabilities':
-            client.send_message({'status': 'completed', 'version': [0, 2, 1],
+            client.send_message({'status': 'completed', 'version': [0, 3, 0],
                                  'schemas': ['animation-roundtrip-1', 'animation-roundtrip-2'], 'pid': os.getpid()})
             return  # Read-only deployment check; no project is selected, saved or closed.
         if request.get('operation') == 'timing':
