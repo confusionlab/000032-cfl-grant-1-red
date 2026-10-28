@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Two buttons around the unmodified upstream Cascadeur Bridge 1.2.0."""
 bl_info = {'name': 'Animation Roundtrip', 'author': 'Confusion Lab',
-           'version': (0, 4, 1), 'blender': (5, 2, 0),
+           'version': (0, 4, 2), 'blender': (5, 2, 0),
            'location': 'View3D > Sidebar > Animation', 'category': 'Animation'}
 
 import importlib
@@ -16,6 +16,7 @@ from .common import (fingerprint, folder, validate, write_json, group_fingerprin
                      character_info, legacy_group_fingerprint, relative_action)
 from .common import pose_defaults, restore_pose_defaults
 from .audio import plan_scene
+from .keyframes import plan as keyframe_plan, POLICY as KEYFRAME_POLICY
 
 _running = None
 _status = 'Select a character, then Send to Cascadeur'
@@ -86,7 +87,7 @@ def launch(context, operation):
         if not current or (not legacy and signature not in {current['source_signature'], current.get('applied_signature')}):
             raise ValueError('Select the same character(s) sent together. If bone animation changed since Send, send again to create a safe new revision.')
         root = Path(current['revision'])
-    elif current and export_signature in ({current['source_signature'], current.get('applied_signature')} if legacy else
+    elif current and current.get('keyframe_policy') == KEYFRAME_POLICY and export_signature in ({current['source_signature'], current.get('applied_signature')} if legacy else
                                           {current.get('export_signature'), current.get('applied_export_signature')}):
         root = Path(current['revision'])
         operation = 'open'
@@ -99,13 +100,15 @@ def launch(context, operation):
                 'source_signature': signature}
         meta.update(signature_version='pose-v1', export_signature=export_signature)
         meta['audio'] = audio_plan
+        meta['keyframes'] = keyframe_plan(scene, rigs)
         if len(rigs) > 1:
             meta.update(schema='animation-roundtrip-2', characters=[character_info(rig) for rig in rigs])
         write_json(root / 'manifest.json', meta)
         # copy=True preserves the artist's filename and unsaved edits in memory.
         bpy.ops.wm.save_as_mainfile(filepath=str(root / 'snapshot.blend'), copy=True)
         current = {'revision': str(root), 'source_signature': signature,
-                   'export_signature': export_signature, 'signature_version': 'pose-v1'}
+                   'export_signature': export_signature, 'signature_version': 'pose-v1',
+                   'keyframe_policy': KEYFRAME_POLICY}
         legacy = False
         operation = 'prepare'
     if not (root / 'snapshot.blend').exists():

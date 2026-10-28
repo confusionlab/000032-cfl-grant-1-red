@@ -91,6 +91,11 @@ try:
     root = Path(job['current']['revision'])
     report['revision'] = str(root)
     assert answer['frames'] == length
+    assert answer['keyframes']['policy'] == 'blender-keys-v1'
+    expected_keys = workflow.keyframe_plan(scene, rigs)
+    assert len(answer['keyframes']['layers']) > 0
+    for item in answer['keyframes']['layers']:
+        assert item['frames'] in [c['frames'] for c in expected_keys['characters']]
     (root / 'roundtrip-test.json').write_text('{}')
     def probe(operation, **kw):
         # GUI-ready PID is unambiguous for this dedicated installation.

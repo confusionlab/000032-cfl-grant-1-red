@@ -2,11 +2,12 @@
 
 Installed on Kiha's Windows PC on 2026-10-26. Blender 5.2.2 LTS, Cascadeur
 2026.2.3, unmodified upstream `nemethar/cascadeur-bridge` 1.2.0. The separate
-**Animation Roundtrip 0.4.1** companion automates the project workflow; it does
+**Animation Roundtrip 0.4.2** companion automates the project workflow; it does
 not reinstall the historical patched bridge or scene companion.
 Updated to support both characters together on 2026-10-27.
 Updated with one-way scene music transfer on 2026-10-29.
 Updated on 2026-10-29 to preserve shared-mesh skin bindings for Red + Black.
+New imports use authored Blender key times as of 2026-10-29.
 
 ## Everyday use
 
@@ -41,6 +42,37 @@ the Blender blocking, Send creates a **new revision** and retains the previous
 Cascadeur project. Import Back refuses to replace newer Blender bone edits; send the
 new blocking first instead. Do not expect automatic merging of simultaneous
 animation edits in both applications.
+
+## Authored keyframes on new imports
+
+New transfers now keep the actual Blender keyframe times instead of treating
+every sampled frame as a Cascadeur key. The companion reads bone animation and
+armature/parent placement curves before export. Each character's native rig
+tracks use that character's key times; Red and Black keep separate schedules.
+Start/end poses are included to preserve the full sent interval. Native frame 0
+corresponds to the Blender scene's Start frame, with no fps-based rescaling.
+
+The FBX transport still samples poses for rig setup. Immediately after the first
+native animation import, the companion uses the captured source times to keep
+only those keys and the clip boundaries. It does not guess keys or run Unbaking.
+It uses Step for uniformly held source intervals, Linear for uniformly linear
+intervals, and Bezier otherwise. Blender handles and mixed per-channel curves
+are not copied into Cascadeur, so native in-between motion can differ. Authored
+key poses are checked before saving. The return-calibration baseline is exported
+after native interpolation is configured, keeping unchanged returns aligned.
+
+The first Send from an older baked link creates a **new revision**. Previous
+Cascadeur projects are retained without converting their timelines. Import Back
+on an existing link remains available until a new Send replaces that link.
+Subframe keys in the sent range stop export with an explicit error rather than
+being silently rounded. `manifest.json` records the source times, boundary poses
+and native interpolation choices under `keyframes`.
+
+Verified in private copies: a 1,300-frame two-character scene kept 110 Black
+and 106 Red key times (including placement/boundary poses); a 41-frame single
+character kept five times. Two-character return, repeated return, independent
+pose edits and mesh deformation also passed. The artist's existing Blender and
+Cascadeur files retained their original hashes during installation and testing.
 
 ## What is protected
 

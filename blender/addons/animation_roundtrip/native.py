@@ -351,6 +351,76 @@ def create_group_rigs(domain, target, infos):
     assert len(domain.model_viewer().behaviour_viewer().get_behaviours('RigInfo')) == len(infos)
 
 
+def import_authored_keys(domain, plan):
+    """New scenes only: retain source key times, then use native interpolation."""
+    if plan is None:
+        return None  # Previously staged jobs retain their original behaviour.
+    if plan.get('policy') != 'blender-keys-v1':
+        raise ValueError('Unknown source keyframe policy')
+    viewer = domain.model_viewer()
+    import numpy as np
+    bv, dv = viewer.behaviour_viewer(), viewer.data_viewer()
+    joint_checks = []
+    for behaviour in bv.get_behaviours('Joint'):
+        joint = bv.get_behaviour_owner(behaviour)
+        owner = next((c for c in plan['characters'] if c['prefix'] is None
+                      or viewer.get_object_name(joint).startswith(c['prefix'])), None)
+        if owner:
+            transform = bv.get_behaviour_by_name(joint, 'Transform')
+            data = bv.get_behaviour_data(transform, 'global_position')
+            rotation = bv.get_behaviour_data(transform, 'global_rotation')
+            joint_checks.append((data, rotation, owner['frames'], np.asarray(
+                [dv.get_data_value(data, f).copy() for f in owner['frames']]), np.asarray(
+                [dv.get_data_value(rotation, f).to_rotation_matrix() for f in owner['frames']])))
+    layers = domain.layers_viewer().layers_map()
+    changes = []
+    for layer_id, layer in layers.items():
+        # The shared helper/audio track is static, not character animation.
+        if len(list(layer.key_frame_indices())) <= 1:
+            continue
+        names = [viewer.get_object_name(obj) for obj in layer.obj_ids]
+        owners = [c for c in plan['characters'] if c['prefix'] is None
+                  or any(c['prefix'] in name for name in names)]
+        if not owners:
+            raise ValueError('Cannot assign source keys to an imported animation track')
+        frames = sorted({f for c in owners for f in c['frames']})
+        modes = {f: {c['interpolation'].get(str(f), 'STEP') for c in owners} for f in frames[:-1]}
+        changes.append((layer_id, layer, frames, modes))
+
+    def edit(editor, _update, _updater):
+        le = editor.layers_editor()
+        for layer_id, layer, frames, modes in changes:
+            kept = set(frames)
+            for frame in list(layer.key_frame_indices()):
+                if frame not in kept:
+                    le.unset_section(frame, layer_id)
+            for frame in frames:
+                le.set_fixed_interpolation_or_key_if_need(layer_id, frame, True)
+                if frame in modes:
+                    kinds = modes[frame]
+                    kind = next(iter(kinds)) if len(kinds) == 1 else 'BEZIER'
+                    def update(section, kind=kind):
+                        section.interval.interpolation = getattr(csc.layers.layer.Interpolation, kind)
+                    le.change_section(frame, layer_id, update)
+    if changes and not domain.modify('Import authored Blender keyframes', edit):
+        raise RuntimeError('Cascadeur could not apply the source keyframe timing')
+    error = max((float(np.max(np.abs(np.asarray([dv.get_data_value(data, f) for f in frames])-before)))
+                 for data, _r, frames, before, _rot in joint_checks), default=0)
+    rotation_error = max((float(np.max(np.abs(np.asarray(
+        [dv.get_data_value(rotation, f).to_rotation_matrix() for f in frames])-before)))
+        for _p, rotation, frames, _pos, before in joint_checks), default=0)
+    if not np.isfinite(error+rotation_error) or error > .01 or rotation_error > 1e-4:
+        raise RuntimeError('Authored key poses changed during native interpolation setup')
+    report = []
+    for layer_id, _layer, frames, _modes in changes:
+        actual = sorted(domain.layers_viewer().layer(layer_id).key_frame_indices())
+        if actual != frames:
+            raise RuntimeError('Imported keyframe times do not match Blender')
+        report.append({'layer': str(layer_id), 'frames': actual})
+    return {'policy': plan['policy'], 'layers': report, 'max_key_pose_position_error_cm': error,
+            'max_key_pose_rotation_matrix_error': rotation_error}
+
+
 def run(_scene):
     from scripts.blender_bridge.client_socket import ClientSocket
     from scripts.blender_bridge.commons import import_fbx, export_fbx
@@ -362,7 +432,7 @@ def run(_scene):
         if request.get('expected_pid') and request['expected_pid'] != os.getpid():
             raise RuntimeError('Request reached a different Cascadeur instance; no project was modified.')
         if request.get('operation') == 'capabilities':
-            client.send_message({'status': 'completed', 'version': [0, 4, 1],
+            client.send_message({'status': 'completed', 'version': [0, 4, 2],
                                  'schemas': ['animation-roundtrip-1', 'animation-roundtrip-2'], 'pid': os.getpid()})
             return  # Read-only deployment check; no project is selected, saved or closed.
         if request.get('operation') == 'timing':
@@ -457,9 +527,12 @@ def run(_scene):
                 rig_off.run(domain, True, change_view_mode=False)
                 assert len(domain.model_viewer().behaviour_viewer().get_behaviours('RigInfo')) == 1
             import_fbx(app, target, {'import_method': 'import_animation', 'import_settings': settings}, str(root / 'blocking.fbx'))
+            keyframes = import_authored_keys(domain, meta.get('keyframes'))
             export_fbx(app, target, {'export_method': 'export_all_objects', 'export_settings': settings}, str(root / 'baseline.fbx'))
             music = sync_audio(target, root, audio)
             target.save(str(path))
+            if not path.is_file() or Path(target.get_path_name()).resolve() != path:
+                raise RuntimeError('Cascadeur did not save the new transfer. Source files remain unchanged.')
         elif operation == 'return':
             backups = root / 'Backups'
             backups.mkdir(exist_ok=True)
@@ -502,7 +575,8 @@ def run(_scene):
         native_fps = json.loads((root/'native-rate.json').read_text(encoding='utf-8'))['fps'] if (root/'native-rate.json').exists() else meta.get('baseline_fps', meta['fps'])
         client.send_message({'status': 'completed', 'frames': domain.model_viewer().data_viewer().get_animation_size(),
                              'file': str(returned) if operation == 'return' else str(path), 'fps': native_fps,
-                             'audio': music if operation in {'prepare', 'open'} else current_audio, 'skin': skin})
+                             'audio': music if operation in {'prepare', 'open'} else current_audio, 'skin': skin,
+                             'keyframes': keyframes if operation == 'prepare' else meta.get('keyframes')})
     except Exception:
         client.send_message({'status': 'error', 'message': traceback.format_exc()})
     finally:

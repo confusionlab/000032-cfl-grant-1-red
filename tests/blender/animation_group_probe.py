@@ -24,7 +24,7 @@ def run(_scene):
         app = csc.app.get_application()
         matches = [s for s in app.get_scene_manager().scenes() if s.get_path_name()
                    and Path(s.get_path_name()).resolve() == root / 'Animation.casc']
-        assert len(matches) == 1
+        assert len(matches) == 1, [s.get_path_name() for s in app.get_scene_manager().scenes()]
         target = matches[0]
         domain = target.domain_scene()
         model = domain.model_viewer()
