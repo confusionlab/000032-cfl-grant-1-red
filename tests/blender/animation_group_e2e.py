@@ -103,6 +103,11 @@ try:
     inspected = probe('inspect')
     report['native'] = inspected
     assert len(inspected['ownership']) == 2 and not set(inspected['ownership'][0]) & set(inspected['ownership'][1])
+    assert len(inspected['skin_joints']) == 2
+    for mesh_name, joints in inspected['skin_joints'].items():
+        info = next(info for info in json.loads((root/'manifest.json').read_text())['characters']
+                    if mesh_name.rsplit('.', 1)[0] == info['name'].rsplit('.', 1)[0])
+        assert len(joints) > 1 and set(joints).issubset(info['bones'].values()), 'Mesh is not bound to its own skeleton'
     import numpy as np
     motion = {name: float(np.max(np.linalg.norm(np.asarray(samples) - np.asarray(samples)[:, :1], axis=2))) / 100
               for name, samples in inspected['joint_motion_cm'].items()}
@@ -148,6 +153,11 @@ try:
     previous = unchanged
     for index, rig in enumerate(rigs if length <= 6 else []):
         report['edit_' + str(index)] = probe('edit', character=rig.name, delta_cm=[10 if index == 0 else -7, 0, 0])
+        for mesh_name, moved in report['edit_' + str(index)]['mesh_moved_cm'].items():
+            if mesh_name.rsplit('.', 1)[0] == rig.name.rsplit('.', 1)[0]:
+                assert moved > 1, 'The edited skeleton did not deform its mesh'
+            else:
+                assert moved < .01, 'Editing one character moved the other mesh'
         click('return')
         edited = pose_samples(scene, rigs, frames)
         effect = differences(previous, edited, {rig.name})

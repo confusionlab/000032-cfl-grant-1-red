@@ -142,6 +142,166 @@ def name():
     return 'Animation Roundtrip.Managed transfer'
 
 
+def repair_linked_skins(app, target, root, plan):
+    """Replace missing skin dependencies only; keep native rig, keys and materials."""
+    if not plan:
+        return {'changed': False}
+    import hashlib
+    import numpy as np
+    from scripts.blender_bridge.commons import import_fbx
+    filename = Path(plan['file']).resolve()
+    if not filename.is_relative_to(root/'Skin Repairs') or not filename.is_file():
+        raise ValueError('Skin repair must come from this revision snapshot')
+    original = Path(plan['original_file']).resolve()
+    if original != root/'rest.fbx' or not original.is_file():
+        raise ValueError('The original mesh export is required for a safe skin repair')
+    manager = app.get_scene_manager()
+    donor = manager.create_application_scene()
+    baseline = manager.create_application_scene()
+    try:
+        import_fbx(app, donor, {'import_method': 'import_model',
+                              'import_settings': {'up_axis': 'Y'}}, str(filename))
+        import_fbx(app, baseline, {'import_method': 'import_model',
+                                 'import_settings': {'up_axis': 'Y'}}, str(original))
+        domain, source = target.domain_scene(), donor.domain_scene()
+        model, incoming = domain.model_viewer(), source.model_viewer()
+        bv, dv = model.behaviour_viewer(), model.data_viewer()
+        sbv, sdv = incoming.behaviour_viewer(), incoming.data_viewer()
+        reference = baseline.domain_scene()
+        rbv = reference.model_viewer().behaviour_viewer()
+        joints = {model.get_object_name(bv.get_behaviour_owner(b)): bv.get_behaviour_owner(b)
+                  for b in bv.get_behaviours('Joint')}
+        def mesh_by_name(viewer, behaviours, name):
+            matches = [b for b in behaviours.get_behaviours('MeshObject')
+                       if viewer.get_object_name(behaviours.get_behaviour_owner(b)) == name]
+            if len(matches) != 1:
+                raise ValueError('Skin repair needs one matching mesh: '+name)
+            return matches[0]
+        changes = []
+        for item in plan['meshes']:
+            mesh = mesh_by_name(model, bv, item['name'])
+            other = mesh_by_name(incoming, sbv, item['name'])
+            old_links = list(bv.get_behaviour_objects_range(mesh, 'linked_objects'))
+            new_links = list(sbv.get_behaviour_objects_range(other, 'linked_objects'))
+            names = [incoming.get_object_name(obj) for obj in new_links]
+            if not names or not set(names).issubset(item['bones']) or not set(names).issubset(joints):
+                raise ValueError('The corrected mesh has invalid joint ownership: '+item['name'])
+            mapped = [joints[name] for name in names]
+            if set(old_links) == set(mapped):
+                continue
+            owner = bv.get_behaviour_owner(mesh)
+            if old_links and old_links != [owner]:
+                raise ValueError('Preserving a manually changed skin: '+item['name'])
+            old_mesh = domain.assets_manager().at(bv.get_behaviour_asset(mesh, 'mesh'))
+            new_mesh = source.assets_manager().at(sbv.get_behaviour_asset(other, 'mesh'))
+            original_mesh = mesh_by_name(reference.model_viewer(), rbv, item['name'])
+            original_asset = reference.assets_manager().at(rbv.get_behaviour_asset(original_mesh, 'mesh'))
+            a, b = np.asarray(old_mesh.positions()), np.asarray(original_asset.positions())
+            # Native import may reorder the position table. Match the point
+            # multiset, not its storage order, against the original export.
+            if a.shape == b.shape:
+                a, b = a[np.lexsort(a.T)], b[np.lexsort(b.T)]
+            if (a.shape != b.shape or a.shape != np.asarray(new_mesh.positions()).shape
+                    or not np.allclose(a, b, atol=1e-5, rtol=0)
+                    or old_mesh.vertices_count() != original_asset.vertices_count()
+                    or old_mesh.vertices_in_polygon() != original_asset.vertices_in_polygon()):
+                raise ValueError('Mesh geometry changed; preserving it: '+item['name'])
+            a = dv.get_data_value(bv.get_behaviour_data(mesh, 'bindShapeMatrix'), 0)
+            b = sdv.get_data_value(sbv.get_behaviour_data(other, 'bindShapeMatrix'), 0)
+            if not np.allclose(a, b, atol=1e-4, rtol=0):
+                raise ValueError('Mesh placement changed; preserving it: '+item['name'])
+            dependency = source.assets_manager().at(sbv.get_behaviour_asset(other, 'mesh_dependency'))
+            # FBX optimizes vertex order differently for an unskinned mesh.
+            # Move geometry and its matching weights together, retaining material.
+            changes.append((mesh, dependency, mapped, item['name'], new_mesh))
+        # Include every joint and frame, independently of FBX calibration.
+        def poses():
+            digest = hashlib.sha256()
+            values = {}
+            for name, joint in sorted(joints.items()):
+                transform = bv.get_behaviour_by_name(joint, 'Transform')
+                for key in ('global_position', 'global_rotation', 'local_position', 'local_rotation', 'local_scale'):
+                    data = bv.get_behaviour_data(transform, key)
+                    def numeric(frame):
+                        value = dv.get_data_value(data, frame)
+                        if key.endswith('rotation'):
+                            value = value.to_rotation_matrix()
+                        return np.asarray(value).copy()
+                    samples = np.asarray([numeric(frame) for frame in range(dv.get_animation_size())])
+                    values[name, key] = samples
+                    digest.update(samples.tobytes())
+            return digest.hexdigest(), values
+        if changes:
+            backups = root/'Backups'
+            backups.mkdir(exist_ok=True)
+            stamp = str(time.time_ns())
+            path = root/'Animation.casc'
+            shutil.copy2(path, backups/('before-skin-disk-'+stamp+'.casc'))
+            target.save(str(path))
+            shutil.copy2(path, backups/('before-skin-current-edits-'+stamp+'.casc'))
+        # Native Save normalizes evaluated caches. Compare the repair against
+        # that saved state, including the artist's current unsaved edits.
+        before, samples = poses()
+        if changes:
+            def edit(editor, _update, _updater):
+                be = editor.behaviour_editor()
+                for mesh, dependency, mapped, _name, geometry in changes:
+                    assert be.set_behaviour_asset(mesh, 'mesh', domain.assets_manager().add(geometry))
+                    assert be.set_behaviour_asset(mesh, 'mesh_dependency', domain.assets_manager().add(dependency))
+                    assert be.set_behaviour_model_objects_to_range(mesh, 'linked_objects', mapped)
+            try:
+                if not domain.modify('Repair linked character skin bindings', edit):
+                    raise RuntimeError('Cascadeur did not apply the skin repair')
+                for mesh, _dependency, mapped, _name, _geometry in changes:
+                    if list(bv.get_behaviour_objects_range(mesh, 'linked_objects')) != mapped:
+                        raise RuntimeError('The repaired skin did not retain its joint bindings')
+            except Exception:
+                manager.remove_application_scene(target)
+                shutil.copy2(backups/('before-skin-current-edits-'+stamp+'.casc'), path)
+                app.get_data_source_manager().load_scene(str(path))
+                target = manager.current_scene()
+                raise
+        after, actual = poses()
+        errors = {key: max(float(np.max(np.abs(actual[n, key]-s))) for (n, k), s in samples.items() if k == key)
+                  for key in ('global_position', 'global_rotation', 'local_position', 'local_rotation', 'local_scale')}
+        # Topology edits rebuild native float caches, even with untouched keys.
+        # Reject changes beyond sub-millimetre evaluation noise.
+        limits = {'global_position': .01, 'global_rotation': 1e-4,
+                  'local_position': .0001, 'local_rotation': 1e-4, 'local_scale': 1e-6}
+        if any(not np.isfinite(errors[k]) or errors[k] > limits[k] for k in limits):
+            if changes:
+                manager.remove_application_scene(target)
+                shutil.copy2(backups/('before-skin-current-edits-'+stamp+'.casc'), path)
+                app.get_data_source_manager().load_scene(str(path))
+                target = manager.current_scene()
+            raise RuntimeError('Skin repair was rolled back because joint motion changed: '+str(errors))
+        verified = None
+        if changes:
+            try:
+                target.save(str(path))
+                tools = plan['tools']
+                helper = Path(tools['settings_helper']).with_name('native_skin.mjs')
+                verified = json.loads(subprocess.check_output(
+                    [tools['node'], str(helper), str(backups/('before-skin-current-edits-'+stamp+'.casc')),
+                     str(path), json.dumps([c[3] for c in changes])], text=True, encoding='utf-8',
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)))
+            except Exception:
+                manager.remove_application_scene(target)
+                shutil.copy2(backups/('before-skin-current-edits-'+stamp+'.casc'), path)
+                app.get_data_source_manager().load_scene(str(path))
+                target = manager.current_scene()
+                raise
+        report = {'changed': bool(changes), 'repaired_meshes': [c[3] for c in changes],
+                  'joint_animation_sha256_before': before, 'joint_animation_sha256_after': after,
+                  'max_evaluation_difference': errors, 'structural_verification': verified,
+                  'frames': dv.get_animation_size(), 'version': 1}
+        return report
+    finally:
+        manager.remove_application_scene(donor)
+        manager.remove_application_scene(baseline)
+        manager.set_current_scene(target)
+
+
 def create_group_rigs(domain, target, infos):
     """Give each skeleton disjoint RigInfo ownership before Quick Rig runs."""
     import rig_mode.on as rig_on
@@ -202,7 +362,7 @@ def run(_scene):
         if request.get('expected_pid') and request['expected_pid'] != os.getpid():
             raise RuntimeError('Request reached a different Cascadeur instance; no project was modified.')
         if request.get('operation') == 'capabilities':
-            client.send_message({'status': 'completed', 'version': [0, 4, 0],
+            client.send_message({'status': 'completed', 'version': [0, 4, 1],
                                  'schemas': ['animation-roundtrip-1', 'animation-roundtrip-2'], 'pid': os.getpid()})
             return  # Read-only deployment check; no project is selected, saved or closed.
         if request.get('operation') == 'timing':
@@ -277,6 +437,7 @@ def run(_scene):
                     target = manager.create_application_scene()
         manager.set_current_scene(target)
         audio = request.get('audio')
+        skin = repair_linked_skins(app, target, root, request.get('skin'))
         target, fps_changed = align_audio_fps(app, target, root, audio, request.get('audio_tools')) if operation != 'prepare' else (target, False)
         manager.set_current_scene(target)
         domain = target.domain_scene()
@@ -311,11 +472,13 @@ def run(_scene):
             raise ValueError('Unknown operation')
         else:
             music = sync_audio(target, root, audio)
-            if music['changed'] or fps_changed:
+            if music['changed'] or fps_changed or skin['changed']:
                 backups = root/'Backups'
                 backups.mkdir(exist_ok=True)
                 shutil.copy2(path, backups/('before-audio-' + str(time.time_ns()) + '.casc'))
                 target.save(str(path))
+            if request.get('skin'):
+                (root/'skin-binding.json').write_text(json.dumps(skin, indent=2), encoding='utf-8')
         if audio is not None and operation in {'prepare', 'open'}:
             (root/'audio-current.json').write_text(json.dumps(audio, indent=2), encoding='utf-8')
             if audio['status'] == 'ready':
@@ -339,7 +502,7 @@ def run(_scene):
         native_fps = json.loads((root/'native-rate.json').read_text(encoding='utf-8'))['fps'] if (root/'native-rate.json').exists() else meta.get('baseline_fps', meta['fps'])
         client.send_message({'status': 'completed', 'frames': domain.model_viewer().data_viewer().get_animation_size(),
                              'file': str(returned) if operation == 'return' else str(path), 'fps': native_fps,
-                             'audio': music if operation in {'prepare', 'open'} else current_audio})
+                             'audio': music if operation in {'prepare', 'open'} else current_audio, 'skin': skin})
     except Exception:
         client.send_message({'status': 'error', 'message': traceback.format_exc()})
     finally:

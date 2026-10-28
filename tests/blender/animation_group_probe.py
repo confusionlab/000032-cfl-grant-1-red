@@ -44,8 +44,13 @@ def run(_scene):
                 samples.append([dv.get_data_value(data, f).tolist() for f in range(dv.get_animation_size())])
             joint_motion[info['name']] = samples
         moved = None
+        meshes = {bv.get_behaviour_owner(b): b for b in bv.get_behaviours('MeshObject')}
+        skins = {model.get_object_name(obj): [model.get_object_name(j) for j in bv.get_behaviour_objects_range(b, 'linked_objects')]
+                 for obj, b in meshes.items()}
+        mesh_moved = {}
         if request['operation'] == 'edit':
             import numpy as np
+            before_meshes = {obj: np.asarray(csc.domain.calc_skinned_mesh(domain, obj, 0).positions) for obj in meshes}
             info = next(i for i in meta['characters'] if i['name'] == request['character'])
             remote = info['bones']['mixamorig:LeftHand']
             point = next(bv.get_behaviour_owner(b) for b in bv.get_behaviours('Point')
@@ -68,9 +73,13 @@ def run(_scene):
             domain.modify_update('Isolated group test hand control edit', edit)
             moved = (dv.get_data_value(check, 0) - before).tolist()
             assert float(np.linalg.norm(moved)) > 1
+            mesh_moved = {model.get_object_name(obj): float(np.max(np.linalg.norm(
+                np.asarray(csc.domain.calc_skinned_mesh(domain, obj, 0).positions)-values, axis=1)))
+                for obj, values in before_meshes.items()}
             target.save(str(root / 'Animation.casc'))
         client.send_message({'status': 'completed', 'ownership': ownership, 'moved_cm': moved,
-                             'frames': dv.get_animation_size(), 'pid': os.getpid(), 'joint_motion_cm': joint_motion})
+                             'frames': dv.get_animation_size(), 'pid': os.getpid(), 'joint_motion_cm': joint_motion,
+                             'skin_joints': skins, 'mesh_moved_cm': mesh_moved})
     except Exception:
         client.send_message({'status': 'error', 'message': traceback.format_exc()})
     finally:

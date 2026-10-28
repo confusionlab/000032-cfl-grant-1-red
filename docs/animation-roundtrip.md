@@ -2,10 +2,11 @@
 
 Installed on Kiha's Windows PC on 2026-10-26. Blender 5.2.2 LTS, Cascadeur
 2026.2.3, unmodified upstream `nemethar/cascadeur-bridge` 1.2.0. The separate
-**Animation Roundtrip 0.4.0** companion automates the project workflow; it does
+**Animation Roundtrip 0.4.1** companion automates the project workflow; it does
 not reinstall the historical patched bridge or scene companion.
 Updated to support both characters together on 2026-10-27.
 Updated with one-way scene music transfer on 2026-10-29.
+Updated on 2026-10-29 to preserve shared-mesh skin bindings for Red + Black.
 
 ## Everyday use
 
@@ -59,6 +60,11 @@ animation edits in both applications.
   the two Quick Rigs independent. A manifest maps each returned action to its
   original Blender rig; identical source bone names cannot swap the characters.
   Legacy single-character manifests and links remain supported unchanged.
+- Linked Blender mesh data is copied per character in the disposable exporter
+  before renaming any bone or weight group. Blender 5 stores group names in
+  mesh data: renaming one shared skin previously left the second character's
+  weights unmatched even though its skeleton animated correctly. Source meshes
+  and their shared data remain unchanged in the artist's Blender file.
 - Each revision has its own `Animation.casc`. Before saving a managed native
   project, its last disk version is copied into `Backups`. Switching characters
   saves and closes the previous managed tab to limit memory use. Unmanaged
@@ -176,6 +182,30 @@ or append its action from the revision snapshot. Open an earlier native revision
 or `Backups/*.casc` as a separate file. Keep the current file before recovery.
 Job logs and `result-*.json` beside the snapshot contain a failed operation's full
 error; the sidebar shows its last error line. Original files remain the authority.
+
+### Existing two-character projects with a detached mesh
+
+The first **Send to Cascadeur** with 0.4.1 checks older group transfers and
+repairs a missing skin from their original snapshot. It keeps the same native
+project, rig controls, materials, audio and animation. It does not reimport
+blocking animation or regenerate the rig. Correctly bound meshes are left alone.
+The snapshot's corrected rest geometry and weights are staged under private
+`Skin Repairs/`; a `skin-binding.json` receipt prevents repeating the repair.
+
+The repair checks the original exported geometry and bind placement before
+replacing only the broken mesh's geometry/dependency assets and joint links.
+Native FBX import can reorder vertices when skinning is restored, so geometry
+and its matching weights must move together. Unexpected skin or geometry changes
+stop the repair for review. Existing disk data and current native edits are
+retained separately in `Backups/before-skin-*.casc` before any replacement.
+All joint transforms are compared across every frame, with a 0.1 mm bound on
+global position recomputation; a larger change rolls back the repair.
+
+Regression checks now include linked mesh/armature FBX deformation and native
+mesh movement for independently edited Red/Black controls. A copied 1,300-frame
+legacy project was repaired with identical keyframe/interpolation records and
+less than 0.025 mm evaluated joint-position difference. Original artist files
+are never used as test outputs.
 
 ## Armature placement after Send
 

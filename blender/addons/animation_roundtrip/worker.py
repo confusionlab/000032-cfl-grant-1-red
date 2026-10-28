@@ -30,7 +30,7 @@ def exact(client, count):
     return value
 
 
-def request(executable, operation, revision, audio=None):
+def request(executable, operation, revision, audio=None, skin=None):
     executable = str(Path(executable).resolve())
     if sys.platform != 'win32':
         raise RuntimeError('This workflow is currently qualified on Windows only.')
@@ -76,7 +76,7 @@ def request(executable, operation, revision, audio=None):
         with client:
             client.settimeout(600)
             payload = json.dumps({'operation': operation, 'revision': str(revision),
-                                  'expected_pid': expected_pid, 'audio': audio,
+                                  'expected_pid': expected_pid, 'audio': audio, 'skin': skin,
                                   'audio_tools': native_tools() if audio and audio['status'] == 'ready' else None}).encode()
             client.sendall(str(len(payload)).encode().ljust(64) + payload)
             count = int(exact(client, 64))
@@ -88,7 +88,7 @@ def request(executable, operation, revision, audio=None):
             return answer
 
 
-def export(root, meta, scene, rig):
+def export(root, meta, scene, rig, rest_only=False):
     addon_utils.enable('bl_ext.user_default.cascadeur_bridge')
     transfer = importlib.import_module('bl_ext.user_default.cascadeur_bridge.operators.file_transfer')
     rigs = [scene.objects[info['name']] for info in meta['characters']] if 'characters' in meta else [rig]
@@ -97,6 +97,12 @@ def export(root, meta, scene, rig):
     paths = []
     for info, target in zip(meta.get('characters', []), rigs):
         target.data = target.data.copy()
+        # Blender 5 stores vertex-group names with mesh data. Linked character
+        # meshes must be isolated BEFORE any bone/group rename; otherwise the
+        # first character renames every shared skin and unbinds the next one.
+        for obj in scene.objects:
+            if obj.type == 'MESH' and any(m.type == 'ARMATURE' and m.object == target for m in obj.modifiers):
+                obj.data = obj.data.copy()
         if target.animation_data and target.animation_data.action:
             slot = target.animation_data.action_slot.identifier
             target.animation_data.action = target.animation_data.action.copy()
@@ -141,11 +147,27 @@ def export(root, meta, scene, rig):
     props.cbb_leaf_bones = False
     props.cbb_bake_anim = True
     props.cbb_bake_anim_simplify_factor = 0
-    transfer.export_fbx(str(root / 'blocking.fbx'))
+    if not rest_only:
+        transfer.export_fbx(str(root / 'blocking.fbx'))
     for target in rigs:
         target.data.pose_position = 'REST'
     props.cbb_bake_anim = False
     transfer.export_fbx(str(root / 'rest.fbx'))
+
+
+def prepare_skin_repair(root, meta, scene, rig):
+    """Re-export only bindings from the original snapshot, never artist animation."""
+    meshes = []
+    for info in meta['characters']:
+        target = scene.objects[info['name']]
+        for obj in scene.objects:
+            if obj.type == 'MESH' and any(m.type == 'ARMATURE' and m.object == target for m in obj.modifiers):
+                meshes.append({'name': obj.name, 'bones': list(info['bones'].values())})
+    output = root/'Skin Repairs'/str(time.time_ns())
+    output.mkdir(parents=True)
+    export(output, meta, scene, rig, rest_only=True)
+    return {'file': str(output/'rest.fbx'), 'original_file': str(root/'rest.fbx'),
+            'meshes': meshes, 'tools': native_tools()}
 
 
 def import_rig(path, names, start, end, allow_hold=False, native_frames=None, expected_fps=None):
@@ -351,12 +373,21 @@ def run(job):
         try:
             export(root, meta, scene, rig)
             meta['baseline_fps'] = scene.render.fps/scene.render.fps_base
+            if 'characters' in meta:
+                meta['skin_binding_version'] = 1
             write_json(root/'manifest.json', meta)
         finally:
             scene.render.fps, scene.render.fps_base = original_rate
         if audio and audio['status'] == 'ready':
             audio = native_template(root, audio, job['executable'], request)
-    answer = request(job['executable'], job['operation'], root, audio=audio) if audio is not None else request(job['executable'], job['operation'], root)
+    skin = None
+    if (job['operation'] == 'open' and 'characters' in meta and not meta.get('skin_binding_version')
+            and not (root/'skin-binding.json').exists()):
+        skin = prepare_skin_repair(root, meta, scene, rig)
+    if skin is not None:
+        answer = request(job['executable'], job['operation'], root, audio=audio, skin=skin)
+    else:
+        answer = request(job['executable'], job['operation'], root, audio=audio) if audio is not None else request(job['executable'], job['operation'], root)
     if references:
         answer['pose_references'] = references
     if job['operation'] == 'return':
