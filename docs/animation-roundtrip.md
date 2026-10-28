@@ -2,19 +2,21 @@
 
 Installed on Kiha's Windows PC on 2026-10-26. Blender 5.2.2 LTS, Cascadeur
 2026.2.3, unmodified upstream `nemethar/cascadeur-bridge` 1.2.0. The separate
-**Animation Roundtrip 0.4.2** companion automates the project workflow; it does
+**Animation Roundtrip 0.4.3** companion automates the project workflow; it does
 not reinstall the historical patched bridge or scene companion.
 Updated to support both characters together on 2026-10-27.
 Updated with one-way scene music transfer on 2026-10-29.
 Updated on 2026-10-29 to preserve shared-mesh skin bindings for Red + Black.
 New imports use authored Blender key times as of 2026-10-29.
+The sidebar displays the selected character set's linked file and next Send action.
 
 ## Everyday use
 
 1. Block in Blender. In Object Mode, select the mesh or armature of **one or both
    characters**. Check that the panel lists the characters you intend to send.
 2. Open the viewport sidebar with **N**, choose **Animation**, and click
-   **Send to Cascadeur** under **Blender / Cascadeur**. Wait for **Ready**.
+   the Send button under **Blender / Cascadeur** (its label says **Create** or
+   **Open existing**, depending on the link). Wait for **Ready**.
 3. Animate in the Cascadeur project it opens. Back in Blender, select the **same
    character(s)** and click **Import Back**. Save Blender normally afterward.
 
@@ -42,6 +44,36 @@ the Blender blocking, Send creates a **new revision** and retains the previous
 Cascadeur project. Import Back refuses to replace newer Blender bone edits; send the
 new blocking first instead. Do not expect automatic merging of simultaneous
 animation edits in both applications.
+
+### See whether Send opens a file or creates one
+
+The linked-file box shows whether `Animation.casc` exists for
+the exact current Blender file, scene and selected character set, plus its
+revision folder. **Copy file path** copies its full path; **Show folder** opens
+that revision's folder. Selecting a rig and its mesh still counts as one
+character. Red, Black and Red + Black have independent links.
+
+The Send button identifies its next action:
+
+- **Open existing in Cascadeur**: Blender blocking matches the sent or last
+  returned animation. It reuses the linked file and preserves native edits.
+- **Create new revision**: Blender animation/placement/timing changed, the link
+  predates authored-key imports, or its native file is missing. Older revision
+  files and backups are retained. The first transfer says **Create Cascadeur
+  project**.
+- A missing source snapshot blocks reuse until that backup is restored. An
+  unreadable receipt reports an error rather than guessing which file to use.
+
+The prediction refreshes when the selection or relevant Blender data changes.
+Fingerprint calculation is cached outside panel drawing and deferred during
+playback. Send checks the current data again when clicked. A receipt is a link,
+not a scan of every manually saved Cascadeur file on the computer.
+
+If the configured Cascadeur application is already running, Send uses that
+instance. Opening another managed transfer saves/backups and closes the previous
+managed tab. Unmanaged artist documents stay untouched. The same managed tab is
+reused when already open. Only music/edit changes may refresh its managed audio
+track and save a backup; new blocking never overwrites an earlier revision.
 
 ## Authored keyframes on new imports
 

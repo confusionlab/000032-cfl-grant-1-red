@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Two buttons around the unmodified upstream Cascadeur Bridge 1.2.0."""
 bl_info = {'name': 'Animation Roundtrip', 'author': 'Confusion Lab',
-           'version': (0, 4, 2), 'blender': (5, 2, 0),
+           'version': (0, 4, 3), 'blender': (5, 2, 0),
            'location': 'View3D > Sidebar > Animation', 'category': 'Animation'}
 
 import importlib
@@ -12,14 +12,95 @@ import subprocess
 import time
 
 import bpy
+from bpy.app.handlers import persistent
 from .common import (fingerprint, folder, validate, write_json, group_fingerprint, group_folder,
                      character_info, legacy_group_fingerprint, relative_action)
 from .common import pose_defaults, restore_pose_defaults
 from .audio import plan_scene
 from .keyframes import plan as keyframe_plan, POLICY as KEYFRAME_POLICY
+from .links import inspect as inspect_link, send_plan
 
 _running = None
 _status = 'Select a character, then Send to Cascadeur'
+_status_scope = None
+_preview_cache = {}
+_preview_requests = {}
+_preview_generation = 0
+_preview_changed = 0.0
+_preview_tracked = set()
+
+
+def selection_scope(source, scene, rigs):
+    return (source, scene.name, tuple(rig.name for rig in rigs))
+
+
+@persistent
+def invalidate_preview(_scene=None, depsgraph=None):
+    global _preview_generation, _preview_changed
+    if depsgraph is not None and not any(update.id.original.as_pointer() in _preview_tracked
+                                         for update in depsgraph.updates):
+        return
+    _preview_generation += 1
+    _preview_changed = time.monotonic()
+
+
+def link_preview(context, rigs):
+    """Only cheap filesystem inspection in draw; fingerprinting runs in the timer."""
+    source, scene = bpy.data.filepath, context.scene
+    if not source:
+        return {'action': 'blocked', 'label': 'Save Blender file first', 'detail': '', 'file': None, 'exists': False}
+    link = inspect_link(group_folder(source, scene, rigs))
+    basic = dict(link, **send_plan(link, None, KEYFRAME_POLICY))
+    if basic['action'] != 'checking':
+        return basic
+    tracked = {scene.as_pointer()}
+    for rig in rigs:
+        obj = rig
+        while obj:
+            tracked.add(obj.as_pointer())
+            if obj.data:
+                tracked.add(obj.data.as_pointer())
+            if obj.animation_data and obj.animation_data.action:
+                tracked.add(obj.animation_data.action.as_pointer())
+            obj = obj.parent
+    _preview_tracked.update(tracked)
+    scope = selection_scope(source, scene, rigs)
+    # Receipt contents and file existence can change independently of Blender.
+    token = (tuple(sorted(tracked)), _preview_generation, scene.frame_start, scene.frame_end,
+             scene.render.fps, scene.render.fps_base, json.dumps(link, sort_keys=True))
+    cached = _preview_cache.get(scope)
+    if cached and cached[0] == token:
+        return cached[1]
+    _preview_requests[scope] = (token, link)
+    return basic
+
+
+def refresh_link_previews():
+    if _running or time.monotonic()-_preview_changed < .35:
+        return
+    if any(w.screen.is_animation_playing for w in bpy.context.window_manager.windows):
+        return
+    # Bound background work and discard obsolete selections after rapid clicks.
+    while len(_preview_requests) > 8:
+        del _preview_requests[next(iter(_preview_requests))]
+    if not _preview_requests:
+        return
+    scope = next(reversed(_preview_requests))
+    token, link = _preview_requests.pop(scope)
+    source, scene_name, names = scope
+    scene = bpy.data.scenes.get(scene_name)
+    if source != bpy.data.filepath or not scene:
+        return
+    rigs = [scene.objects.get(name) for name in names]
+    if not all(rigs):
+        return
+    try:
+        result = dict(link, **send_plan(link, legacy_group_fingerprint(scene, rigs), KEYFRAME_POLICY))
+    except Exception as exc:
+        result = dict(link, action='blocked', label='Cannot check link', detail=str(exc))
+    _preview_cache[scope] = (token, result)
+    while len(_preview_cache) > 8:
+        del _preview_cache[next(iter(_preview_cache))]
 
 
 def character(context):
@@ -51,7 +132,7 @@ def characters(context):
 
 
 def launch(context, operation):
-    global _running, _status
+    global _running, _status, _status_scope
     if _running:
         raise ValueError('A transfer is already running.')
     if not bpy.data.filepath:
@@ -68,7 +149,9 @@ def launch(context, operation):
     home = group_folder(source, scene, rigs)
     home.mkdir(parents=True, exist_ok=True)
     receipt = home / 'current.json'
-    current = json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else None
+    link = inspect_link(home)
+    current = link['current']
+    decision = send_plan(link, export_signature, KEYFRAME_POLICY)
     legacy = bool(current and current.get('signature_version') != 'pose-v1')
     module = 'bl_ext.user_default.cascadeur_bridge'
     if module not in context.preferences.addons:
@@ -87,8 +170,9 @@ def launch(context, operation):
         if not current or (not legacy and signature not in {current['source_signature'], current.get('applied_signature')}):
             raise ValueError('Select the same character(s) sent together. If bone animation changed since Send, send again to create a safe new revision.')
         root = Path(current['revision'])
-    elif current and current.get('keyframe_policy') == KEYFRAME_POLICY and export_signature in ({current['source_signature'], current.get('applied_signature')} if legacy else
-                                          {current.get('export_signature'), current.get('applied_export_signature')}):
+    elif decision['action'] == 'blocked':
+        raise ValueError(decision['detail'])
+    elif decision['action'] == 'open':
         root = Path(current['revision'])
         operation = 'open'
     else:
@@ -134,6 +218,7 @@ def launch(context, operation):
                 'rigs': [rig.name for rig in rigs], 'signature': signature,
                 'operation': operation, 'started': time.monotonic()}
     _status = 'Sending and preparing rig...' if operation == 'prepare' else ('Opening Cascadeur...' if operation == 'open' else 'Importing animation...')
+    _status_scope = selection_scope(source, scene, rigs)
     return _running
 
 
@@ -226,6 +311,7 @@ def finish(job):
             _status += f' Music aligned at native frame {music["start_frame"]}; {answer["fps"]:g} fps.'
         elif music and music.get('status') in {'not-in-edit', 'outside-edit'}:
             _status += ' This scene has no matching passage in 00_EDIT.'
+    invalidate_preview()
     return answer
 
 
@@ -244,6 +330,7 @@ def poll_transfer():
         for area in window.screen.areas:
             if area.type == 'VIEW_3D':
                 area.tag_redraw()
+    refresh_link_previews()
     return 1.0
 
 
@@ -275,6 +362,47 @@ class ANIMATION_OT_import_cascadeur(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class ANIMATION_OT_roundtrip_copy_path(bpy.types.Operator):
+    bl_idname = 'animation.roundtrip_copy_path'
+    bl_label = 'Copy file path'
+    bl_description = 'Copy the full linked Cascadeur file path for this selection'
+    filepath: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        return 'Copy linked file path:\n' + properties.filepath
+
+    def execute(self, context):
+        try:
+            rigs = characters(context)
+            link = inspect_link(group_folder(bpy.data.filepath, context.scene, rigs))
+            if not bpy.data.filepath or not link['exists']:
+                raise ValueError('No linked Cascadeur file exists for this selection.')
+            context.window_manager.clipboard = link['file']
+        except (ValueError, OSError) as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class ANIMATION_OT_roundtrip_show_folder(bpy.types.Operator):
+    bl_idname = 'animation.roundtrip_show_folder'
+    bl_label = 'Show folder'
+    bl_description = 'Open the folder of the linked Cascadeur project for this selection'
+
+    def execute(self, context):
+        try:
+            rigs = characters(context)
+            link = inspect_link(group_folder(bpy.data.filepath, context.scene, rigs))
+            if not bpy.data.filepath or not link['exists']:
+                raise ValueError('No linked Cascadeur file exists for this selection.')
+            bpy.ops.wm.path_open(filepath=str(Path(link['file']).parent))
+        except (ValueError, OSError, RuntimeError) as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 class ANIMATION_PT_roundtrip(bpy.types.Panel):
     bl_label = 'Blender / Cascadeur'
     bl_idname = 'ANIMATION_PT_roundtrip'
@@ -284,41 +412,75 @@ class ANIMATION_PT_roundtrip(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        import textwrap
+        rigs, preview = [], None
         try:
             rigs = characters(context)
-            for rig in rigs:
-                label = rig.name.rsplit('.Control.', 1)[-1].removesuffix('.Rig')
-                layout.label(text='Character: ' + label)
+            labels = [rig.name.rsplit('.Control.', 1)[-1].removesuffix('.Rig') for rig in rigs]
+            layout.label(text='Characters: ' + ' + '.join(labels))
         except ValueError:
             layout.label(text='Select a character mesh or armature')
+        if rigs:
+            try:
+                preview = link_preview(context, rigs)
+            except (ValueError, OSError) as exc:
+                preview = {'action': 'blocked', 'label': 'Cannot read link', 'file': None,
+                           'exists': False, 'detail': str(exc), 'error': True}
         buttons = layout.column(align=True)
         buttons.enabled = _running is None
-        buttons.scale_y = 1.5
-        buttons.operator('animation.send_cascadeur', icon='EXPORT')
-        buttons.operator('animation.import_cascadeur', icon='IMPORT')
+        buttons.scale_y = 1.25
+        send = buttons.row()
+        send.enabled = bool(rigs) and (not preview or preview['action'] != 'blocked')
+        send.operator('animation.send_cascadeur', text=preview['label'] if preview else 'Send to Cascadeur',
+                      icon='FILE_FOLDER' if preview and preview['action'] == 'open' else 'EXPORT')
+        back = buttons.row()
+        back.enabled = bool(preview and preview['exists'] and preview['action'] != 'blocked')
+        back.operator('animation.import_cascadeur', icon='IMPORT')
+        if preview:
+            box = layout.box()
+            if preview['file']:
+                box.label(text='Linked: Animation.casc' if preview['exists'] else 'Linked file missing',
+                          icon='CHECKMARK' if preview['exists'] else 'ERROR')
+                box.label(text=Path(preview['file']).parent.name)
+                if preview['exists']:
+                    row = box.row(align=True)
+                    row.operator('animation.roundtrip_copy_path', icon='COPYDOWN').filepath = preview['file']
+                    row.operator('animation.roundtrip_show_folder', icon='FILE_FOLDER')
+            else:
+                box.label(text='Cannot read link' if preview.get('error') else 'No linked project yet',
+                          icon='ERROR' if preview.get('error') else 'INFO')
+            if preview['action'] != 'open':
+                for line in textwrap.wrap(preview['detail'], width=38):
+                    box.label(text=line)
         scene = context.scene
         start, end = scene.frame_start, scene.frame_end
         layout.label(text=f'Frames: {start} - {end}')
         # Keep status readable in a narrow sidebar.
-        import textwrap
-        for line in textwrap.wrap(_status, width=38):
-            layout.label(text=line)
+        if _running or (rigs and _status_scope == selection_scope(bpy.data.filepath, scene, rigs)):
+            for line in textwrap.wrap(_status, width=38):
+                layout.label(text=line)
         if _running:
             elapsed = int(time.monotonic() - _running['started'])
             layout.label(text=f'Working: {elapsed // 60}m {elapsed % 60:02d}s')
 
 
-classes = (ANIMATION_OT_send_cascadeur, ANIMATION_OT_import_cascadeur, ANIMATION_PT_roundtrip)
+classes = (ANIMATION_OT_send_cascadeur, ANIMATION_OT_import_cascadeur,
+           ANIMATION_OT_roundtrip_copy_path, ANIMATION_OT_roundtrip_show_folder, ANIMATION_PT_roundtrip)
 
 
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.app.timers.register(poll_transfer, persistent=True)
+    bpy.app.handlers.depsgraph_update_post.append(invalidate_preview)
+    bpy.app.handlers.load_post.append(invalidate_preview)
 
 
 def unregister():
     if bpy.app.timers.is_registered(poll_transfer):
         bpy.app.timers.unregister(poll_transfer)
+    for handlers in (bpy.app.handlers.depsgraph_update_post, bpy.app.handlers.load_post):
+        if invalidate_preview in handlers:
+            handlers.remove(invalidate_preview)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
