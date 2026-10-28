@@ -7,6 +7,135 @@ import shutil
 import time
 import traceback
 import csc
+import subprocess
+
+
+def align_saved_audio_fps(path, audio, tools):
+    """An unopened project has no unsaved native edits; configure it before loading."""
+    if not audio or audio['status'] != 'ready':
+        return False
+    command = [tools['node'], tools['settings_helper']]
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    saved = json.loads(subprocess.check_output(command+[str(path)], text=True, encoding='utf-8', creationflags=flags))
+    if abs(saved['Data']['FPS']-audio['native_fps']) < 1e-6:
+        return False
+    backups = path.parent/'Backups'
+    backups.mkdir(exist_ok=True)
+    stamp = str(time.time_ns())
+    shutil.copy2(path, backups/('before-audio-fps-' + stamp + '.casc'))
+    temporary = path.parent/('audio-fps-' + stamp + '.casc')
+    subprocess.run(command+[str(path), str(temporary), str(audio['native_fps'])], check=True,
+                   capture_output=True, creationflags=flags)
+    os.replace(temporary, path)
+    return True
+
+
+def align_audio_fps(app, target, root, audio, tools):
+    """Native API exposes settings readers only. Rewrite that ZIP member, never animation."""
+    if not audio or audio['status'] != 'ready':
+        return target, False
+    path = root/'Animation.casc'
+    if not path.exists():
+        target.save(str(path))
+    command = [tools['node'], tools['settings_helper']]
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    saved = json.loads(subprocess.check_output(command+[str(path)], text=True, encoding='utf-8', creationflags=flags))
+    if abs(saved['Data']['FPS']-audio['native_fps']) < 1e-6:
+        return target, False
+    backups = root/'Backups'
+    backups.mkdir(exist_ok=True)
+    stamp = str(time.time_ns())
+    shutil.copy2(path, backups/('before-audio-fps-' + stamp + '.casc'))
+    target.save(str(path))
+    retained = backups/('audio-current-edits-' + stamp + '.casc')
+    shutil.copy2(path, retained)
+    temporary = root/('audio-fps-' + stamp + '.casc')
+    subprocess.run(command+[str(path), str(temporary), str(audio['native_fps'])], check=True,
+                   capture_output=True, creationflags=flags)
+    manager = app.get_scene_manager()
+    manager.remove_application_scene(target)
+    try:
+        os.replace(temporary, path)
+        if not app.get_data_source_manager().load_scene(str(path)):
+            raise RuntimeError('Could not reopen the music-aligned native project')
+    except Exception:
+        shutil.copy2(retained, path)
+        app.get_data_source_manager().load_scene(str(path))
+        raise
+    return manager.current_scene(), True
+
+
+def sync_audio(target, root, audio):
+    """Only our revision's Audio directory owns tracks; manual tracks stay intact."""
+    if audio is None:
+        return {'changed': False, 'status': 'legacy'}
+    if audio.get('schema') != 'animation-roundtrip-audio-1':
+        raise ValueError('Invalid music transfer receipt')
+    domain = target.domain_scene()
+    model = domain.model_viewer()
+    bv, dv = model.behaviour_viewer(), model.data_viewer()
+    owned = []
+    for behaviour in bv.get_behaviours('Audio'):
+        file_data = bv.get_behaviour_data(behaviour, 'file_path')
+        filename = dv.get_data_value(file_data)
+        if Path(str(filename)).resolve().parent == (root/'Audio').resolve():
+            owned.append(behaviour)
+    if len(owned) > 1:
+        raise ValueError('More than one managed music track exists; preserving them')
+    ready = audio['status'] == 'ready'
+    if ready:
+        import hashlib
+        filename = Path(audio['file']).resolve()
+        if filename.parent != (root/'Audio').resolve() or not filename.is_file():
+            raise ValueError('The trimmed music must be in this revision\'s Audio folder')
+        if hashlib.sha256(filename.read_bytes()).hexdigest() != audio['sha256']:
+            raise ValueError('The trimmed music changed before native import')
+        if not owned:
+            from add_function.topology_add import add_audio
+            before = set(bv.get_behaviours('Audio'))
+            selected = set(domain.selector().selected().ids)
+            add_audio(domain, str(filename), -1)
+            if selected:
+                def restore(_editor, _update, _updater, session):
+                    session.take_selector().select(selected, next(iter(selected)))
+                domain.modify_with_session('Restore character selection after music import', restore)
+            model = domain.model_viewer()
+            bv, dv = model.behaviour_viewer(), model.data_viewer()
+            owned = list(set(bv.get_behaviours('Audio'))-before)
+            if len(owned) != 1:
+                raise RuntimeError('Cascadeur did not create exactly one music track')
+            created = True
+        else:
+            created = False
+        expected = {'file_path': str(filename), 'start_frame': audio['native_start_frame'],
+                    'start_offset': 0, 'duration': -1, 'mute': False}
+    else:
+        created = False
+        expected = {'mute': True}
+    changes = {}
+    if owned:
+        for key, value in expected.items():
+            data = bv.get_behaviour_data(owned[0], key)
+            if dv.get_data_value(data) != value:
+                changes[data] = value
+    if changes:
+        def edit(editor, _update, updater):
+            for data, value in changes.items():
+                editor.data_editor().set_data_value(data, value)
+            updater.run_update(set(changes), 0)
+        domain.modify_update('Align 00_EDIT music', edit)
+    actual = {}
+    if owned:
+        viewer = domain.model_viewer()
+        for key in expected:
+            data = viewer.behaviour_viewer().get_behaviour_data(owned[0], key)
+            value = viewer.data_viewer().get_data_value(data)
+            actual[key] = str(value) if key == 'file_path' else value
+            if actual[key] != expected[key]:
+                raise RuntimeError('Cascadeur music alignment did not persist: ' + key)
+    return {'status': audio['status'], 'changed': created or bool(changes),
+            'file': audio.get('file'), 'start_frame': actual.get('start_frame'),
+            'native_values': actual, 'signature': audio.get('signature')}
 
 
 def name():
@@ -73,7 +202,7 @@ def run(_scene):
         if request.get('expected_pid') and request['expected_pid'] != os.getpid():
             raise RuntimeError('Request reached a different Cascadeur instance; no project was modified.')
         if request.get('operation') == 'capabilities':
-            client.send_message({'status': 'completed', 'version': [0, 3, 0],
+            client.send_message({'status': 'completed', 'version': [0, 4, 0],
                                  'schemas': ['animation-roundtrip-1', 'animation-roundtrip-2'], 'pid': os.getpid()})
             return  # Read-only deployment check; no project is selected, saved or closed.
         if request.get('operation') == 'timing':
@@ -96,6 +225,15 @@ def run(_scene):
         path = root / 'Animation.casc'
         app = csc.app.get_application()
         manager = app.get_scene_manager()
+        if request['operation'] == 'audio-template':
+            source = root/'audio-template-source.casc'
+            if source.exists():
+                raise ValueError('Preserving the existing audio template source')
+            empty = manager.create_application_scene()
+            manager.set_current_scene(empty)
+            empty.save(str(source))
+            client.send_message({'status':'completed','file':str(source)})
+            return
         # Keep only one of OUR managed documents resident. Save and back up
         # its current edits first; never close or save an unmanaged artist tab.
         for previous in list(manager.scenes()):
@@ -124,12 +262,22 @@ def run(_scene):
             raise ValueError('Send this character first.')
         if target is None:
             if operation != 'prepare':
+                align_saved_audio_fps(path, request.get('audio'), request.get('audio_tools'))
                 if not app.get_data_source_manager().load_scene(str(path)):
                     raise RuntimeError('Could not open the saved Cascadeur project.')
                 target = manager.current_scene()
                 assert Path(target.get_path_name()).resolve() == path
             else:
-                target = manager.create_application_scene()
+                template = request.get('audio', {}).get('template') if request.get('audio') else None
+                if template:
+                    if Path(template).resolve().parent != root or not app.get_data_source_manager().load_scene(template):
+                        raise ValueError('Could not load the private audio scene template')
+                    target = manager.current_scene()
+                else:
+                    target = manager.create_application_scene()
+        manager.set_current_scene(target)
+        audio = request.get('audio')
+        target, fps_changed = align_audio_fps(app, target, root, audio, request.get('audio_tools')) if operation != 'prepare' else (target, False)
         manager.set_current_scene(target)
         domain = target.domain_scene()
         settings = {'up_axis': 'Y', 'bake_animation': True, 'euler_filter': False}
@@ -149,6 +297,7 @@ def run(_scene):
                 assert len(domain.model_viewer().behaviour_viewer().get_behaviours('RigInfo')) == 1
             import_fbx(app, target, {'import_method': 'import_animation', 'import_settings': settings}, str(root / 'blocking.fbx'))
             export_fbx(app, target, {'export_method': 'export_all_objects', 'export_settings': settings}, str(root / 'baseline.fbx'))
+            music = sync_audio(target, root, audio)
             target.save(str(path))
         elif operation == 'return':
             backups = root / 'Backups'
@@ -160,6 +309,17 @@ def run(_scene):
             export_fbx(app, target, {'export_method': 'export_all_objects', 'export_settings': settings}, str(returned))
         elif operation != 'open':
             raise ValueError('Unknown operation')
+        else:
+            music = sync_audio(target, root, audio)
+            if music['changed'] or fps_changed:
+                backups = root/'Backups'
+                backups.mkdir(exist_ok=True)
+                shutil.copy2(path, backups/('before-audio-' + str(time.time_ns()) + '.casc'))
+                target.save(str(path))
+        if audio is not None and operation in {'prepare', 'open'}:
+            (root/'audio-current.json').write_text(json.dumps(audio, indent=2), encoding='utf-8')
+            if audio['status'] == 'ready':
+                (root/'native-rate.json').write_text(json.dumps({'fps':audio['native_fps']}),encoding='utf-8')
         # Focus the transferred character without changing any animation.
         if operation in {'prepare', 'open'}:
             actions = app.get_action_manager()
@@ -175,8 +335,11 @@ def run(_scene):
                 viewport.camera().set_target(np.asarray((np.min(points, axis=0) + np.max(points, axis=0)) * .5, dtype=np.float32))
                 viewport.camera().zoom_to_points(points)
                 viewport.set_camera_struct(viewport.camera_struct())
+        current_audio = json.loads((root/'audio-current.json').read_text(encoding='utf-8')) if (root/'audio-current.json').exists() else None
+        native_fps = json.loads((root/'native-rate.json').read_text(encoding='utf-8'))['fps'] if (root/'native-rate.json').exists() else meta.get('baseline_fps', meta['fps'])
         client.send_message({'status': 'completed', 'frames': domain.model_viewer().data_viewer().get_animation_size(),
-                             'file': str(returned) if operation == 'return' else str(path)})
+                             'file': str(returned) if operation == 'return' else str(path), 'fps': native_fps,
+                             'audio': music if operation in {'prepare', 'open'} else current_audio})
     except Exception:
         client.send_message({'status': 'error', 'message': traceback.format_exc()})
     finally:

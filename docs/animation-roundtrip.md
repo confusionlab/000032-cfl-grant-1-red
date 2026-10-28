@@ -2,9 +2,10 @@
 
 Installed on Kiha's Windows PC on 2026-10-26. Blender 5.2.2 LTS, Cascadeur
 2026.2.3, unmodified upstream `nemethar/cascadeur-bridge` 1.2.0. The separate
-**Animation Roundtrip 0.3.0** companion automates the project workflow; it does
+**Animation Roundtrip 0.4.0** companion automates the project workflow; it does
 not reinstall the historical patched bridge or scene companion.
 Updated to support both characters together on 2026-10-27.
+Updated with one-way scene music transfer on 2026-10-29.
 
 ## Everyday use
 
@@ -76,6 +77,71 @@ instead of silently baking an unsupported live rig. Geometry/material editing,
 camera transfer, arbitrary rig retargeting, stretching clips to fit, and merging
 simultaneous edits are outside this workflow. These tests do not diagnose the
 earlier Cascadeur playback complaint or validate AutoPhysics behavior itself.
+
+## Music from `00_EDIT`
+
+**Send to Cascadeur** also extracts a separate MP3 for the selected scene's
+visible Scene strip in `00_EDIT` and adds it to the managed Cascadeur project.
+Use the same two buttons. **Import Back returns animation only**; Blender's
+existing sequencer audio remains the source.
+
+The master is `Test Render/demo edit/Rearranged Shortened Rachmaninoff Music.mp3`
+under the creative project's `Main` folder. Music time zero is **edit frame 0**,
+as requested, independently of the sequencer's SOUND strip. Scene-strip trims
+and source animation offsets determine the excerpt and its source-local start
+frame. The export uses the whole scene animation range, so music can begin later
+than native frame 0 when the edit uses only a trimmed portion of that scene.
+
+Cascadeur uses **`00_EDIT`'s 12 fps**, including for `SH030_Exit`, whose Blender
+scene remains at 30 fps. Frame numbers stay aligned with the edit and the MP3
+plays at normal speed. Export and return calculations change frame rates only
+inside disposable Blender copies; Import Back preserves the artist scene's fps.
+
+The current full-range placements were verified against the real edit:
+
+| Scene | Master interval (seconds, end exclusive) | Duration | Native audio start |
+| --- | --- | --- | --- |
+| Opening | 4.333333–40.583333 | 36.25 s | frame 45 |
+| Running | 40.583333–93.083333 | 52.5 s | frame 0 |
+| Exit | 93.083333–274.75 | 181.666667 s | frame 0 |
+
+Dance currently has no Scene strip in `00_EDIT`, so it sends without music and
+reports that status. Adding it to the edit enables automatic music transfer.
+Reversed/retimed strips, fractional source frames and nested meta strips fail
+with a clear error instead of guessing. If the scene occurs more than once, set
+the source scene's custom property `animation_roundtrip_audio_strip` to the
+intended Scene strip name. Optional custom properties:
+
+- On `00_EDIT`, `animation_roundtrip_audio_master`: explicit master MP3 path.
+- On a source scene, `animation_roundtrip_audio_enabled`: `False` disables music.
+- On a source scene, `animation_roundtrip_audio_fps`: default `edit`; `scene`
+  retains source fps and time-stretches the excerpt. The qualified project
+  workflow uses `edit`.
+
+Each private transfer revision retains `Audio/music-<hash>.mp3`, a receipt with
+master/output hashes, frame mapping and decoded sample count, and its FFmpeg log.
+Keep the Audio folder with `Animation.casc`. Unchanged Send reuses its verified
+file and track. Changed edit/music timing updates the companion-owned track,
+retaining previous files and native backups; manually added audio is preserved.
+Existing native projects are backed up before changing fps. Their scene-settings
+ZIP member is patched without rewriting the animation members; an open managed
+project saves its current edits before reopening. Backups are never pruned.
+
+The Windows installation uses private `ffmpeg.exe` and Node 24 `node.exe` under
+Blender's config directory, `animation-roundtrip-tools/`, plus the companion's
+`native_settings.mjs`. No global PATH or Python environment changes are needed.
+This PC uses FFmpeg 7.1 and Node 24.22.1; receipts in that directory record the
+copied tool paths and SHA256 hashes. For another machine, supply an FFmpeg build
+with `libmp3lame` and Node 24 with Zstandard/CRC32 support in that private folder.
+Copy the actual Node executable, not a version-manager shim. An empty native
+scene template is cached there; if missing, the companion creates one through
+the configured Cascadeur and makes a per-revision copy at the required fps.
+Music, templates, binaries and validation projects stay out of Git.
+
+Real disposable-copy tests covered Opening's delayed audio and Exit's 30-to-12
+fps send, unchanged reopen, and animation-only return across all 65 joints and
+every exported frame. The original source scene fps and live artist scene were
+preserved. Full-length excerpts were checked by decoded PCM sample count.
 
 ## Installation and recovery
 

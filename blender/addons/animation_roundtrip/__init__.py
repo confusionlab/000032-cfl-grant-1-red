@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Two buttons around the unmodified upstream Cascadeur Bridge 1.2.0."""
 bl_info = {'name': 'Animation Roundtrip', 'author': 'Confusion Lab',
-           'version': (0, 3, 0), 'blender': (5, 2, 0),
+           'version': (0, 4, 0), 'blender': (5, 2, 0),
            'location': 'View3D > Sidebar > Animation', 'category': 'Animation'}
 
 import importlib
@@ -15,6 +15,7 @@ import bpy
 from .common import (fingerprint, folder, validate, write_json, group_fingerprint, group_folder,
                      character_info, legacy_group_fingerprint, relative_action)
 from .common import pose_defaults, restore_pose_defaults
+from .audio import plan_scene
 
 _running = None
 _status = 'Select a character, then Send to Cascadeur'
@@ -60,6 +61,7 @@ def launch(context, operation):
     for rig in rigs:
         validate(rig)
     source = bpy.data.filepath
+    audio_plan = plan_scene(scene, source) if operation != 'return' else None
     signature = group_fingerprint(scene, rigs)
     export_signature = legacy_group_fingerprint(scene, rigs)
     home = group_folder(source, scene, rigs)
@@ -96,6 +98,7 @@ def launch(context, operation):
                 'rig': rigs[0].name, 'start': start, 'end': end, 'fps': scene.render.fps / scene.render.fps_base,
                 'source_signature': signature}
         meta.update(signature_version='pose-v1', export_signature=export_signature)
+        meta['audio'] = audio_plan
         if len(rigs) > 1:
             meta.update(schema='animation-roundtrip-2', characters=[character_info(rig) for rig in rigs])
         write_json(root / 'manifest.json', meta)
@@ -111,6 +114,7 @@ def launch(context, operation):
     result = root / ('result-' + stamp + '.json')
     job = root / ('job-' + stamp + '.json')
     write_json(job, {'operation': operation, 'revision': str(root), 'executable': executable, 'result': str(result),
+                     'audio_plan': audio_plan,
                      'verify_legacy_pose': legacy and operation == 'return', 'pose_signature': signature,
                      'legacy_source_signature': current['source_signature'],
                      'legacy_applied_signature': current.get('applied_signature')})
@@ -211,8 +215,14 @@ def finish(job):
         _status = (f'Imported. Final pose held for {held} remaining frames. Save Blender normally.' if held else
                    'Imported. Previous action kept. Save Blender normally.')
     else:
+        current['audio'] = answer.get('audio')
         write_json(job['receipt'], current)
         _status = 'Ready in Cascadeur. Animate, then click Import Back.'
+        music = answer.get('audio')
+        if music and music.get('status') == 'ready':
+            _status += f' Music aligned at native frame {music["start_frame"]}; {answer["fps"]:g} fps.'
+        elif music and music.get('status') in {'not-in-edit', 'outside-edit'}:
+            _status += ' This scene has no matching passage in 00_EDIT.'
     return answer
 
 

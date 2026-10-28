@@ -17,6 +17,7 @@ from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import curves, write_json, group_fingerprint, legacy_group_fingerprint
+from audio import export_audio, native_tools, native_template
 
 
 def exact(client, count):
@@ -29,7 +30,7 @@ def exact(client, count):
     return value
 
 
-def request(executable, operation, revision):
+def request(executable, operation, revision, audio=None):
     executable = str(Path(executable).resolve())
     if sys.platform != 'win32':
         raise RuntimeError('This workflow is currently qualified on Windows only.')
@@ -75,7 +76,8 @@ def request(executable, operation, revision):
         with client:
             client.settimeout(600)
             payload = json.dumps({'operation': operation, 'revision': str(revision),
-                                  'expected_pid': expected_pid}).encode()
+                                  'expected_pid': expected_pid, 'audio': audio,
+                                  'audio_tools': native_tools() if audio and audio['status'] == 'ready' else None}).encode()
             client.sendall(str(len(payload)).encode().ljust(64) + payload)
             count = int(exact(client, 64))
             if not 0 < count < 4 * 1024 * 1024:
@@ -187,10 +189,12 @@ def retarget(root, meta, actual_path, scene, rig, output, native_frames=None):
     names = list(rig.data.bones.keys())
     info = next((info for info in meta.get('characters', []) if info['name'] == rig.name), None)
     remote = info['bones'] if info else {name: name for name in names}
+    source_rate = scene.render.fps, scene.render.fps_base
     actual = import_rig(actual_path, list(remote.values()), start, end, allow_hold=True,
-                        native_frames=native_frames, expected_fps=meta['fps'])
+                        native_frames=native_frames, expected_fps=meta.get('return_fps', meta['fps']))
     returned_count = int(round(actual.animation_data.action.frame_range[1] - actual.animation_data.action.frame_range[0])) + 1
-    baseline = import_rig(root / 'baseline.fbx', list(remote.values()), start, end, expected_fps=meta['fps'])
+    baseline = import_rig(root / 'baseline.fbx', list(remote.values()), start, end, expected_fps=meta.get('baseline_fps', meta['fps']))
+    scene.render.fps, scene.render.fps_base = source_rate
     ordered = sorted(rig.pose.bones, key=lambda b: len(b.parent_recursive))
     samples, previous, held_world = [], {}, {}
     last_authored = start + returned_count - 1
@@ -338,12 +342,25 @@ def run(job):
                                              job.get('legacy_applied_signature'))
         if job['pose_signature'] not in {references['source'], references['applied']}:
             raise ValueError('Blender bone animation changed since Send. Placement is allowed; newer bone edits are protected.')
+    audio = export_audio(root, job['audio_plan']) if job.get('audio_plan') is not None else None
     if job['operation'] == 'prepare':
-        export(root, meta, scene, rig)
-    answer = request(job['executable'], job['operation'], root)
+        original_rate = scene.render.fps, scene.render.fps_base
+        if audio and audio['status'] == 'ready':
+            scene.render.fps = round(audio['native_fps'])
+            scene.render.fps_base = scene.render.fps/audio['native_fps']
+        try:
+            export(root, meta, scene, rig)
+            meta['baseline_fps'] = scene.render.fps/scene.render.fps_base
+            write_json(root/'manifest.json', meta)
+        finally:
+            scene.render.fps, scene.render.fps_base = original_rate
+        if audio and audio['status'] == 'ready':
+            audio = native_template(root, audio, job['executable'], request)
+    answer = request(job['executable'], job['operation'], root, audio=audio) if audio is not None else request(job['executable'], job['operation'], root)
     if references:
         answer['pose_references'] = references
     if job['operation'] == 'return':
+        meta['return_fps'] = answer.get('fps', meta['fps'])
         output = Path(job['result']).with_suffix('.blend')
         if 'characters' in meta:
             actions = []

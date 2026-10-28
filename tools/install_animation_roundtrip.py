@@ -41,6 +41,8 @@ def install():
     destination.mkdir(exist_ok=True)
     for path in source.glob('*.py'):
         shutil.copy2(path, destination / path.name)
+    for path in source.glob('*.mjs'):
+        shutil.copy2(path, destination / path.name)
     shutil.copy2(source / 'native.py', native)
     bpy.utils.refresh_script_paths()
     addon_utils.modules_refresh()
