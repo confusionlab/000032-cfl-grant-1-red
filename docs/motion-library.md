@@ -79,6 +79,11 @@ are in the scene. Use the same interval length to retain timing. Review a pasted
 passage before saving your artist project. Source ranges can be saved for later
 without exporting.
 
+Before pasting onto an existing character, check that its **Center of Mass is
+unlocked**. Kiha resolved the cleaned Dance transfer problem this way on
+2026-10-29; changing controller names alone did not solve it. The character's
+Center of Mass lock is separate from the retargeting options.
+
 ## Files and preservation
 
 - `originals/`: byte-preserved downloads, named exactly as in the source archive.

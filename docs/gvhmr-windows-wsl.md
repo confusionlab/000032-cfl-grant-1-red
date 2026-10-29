@@ -187,6 +187,34 @@ replacement. Its request includes the intended process ID and a new private
 output path. The native check verifies skeleton transfer, not character
 retargeting, AutoPhysics quality, or video-to-motion ground-truth accuracy.
 
+### Scene 03 exit captures
+
+On 2026-10-29, both original 1920x1080 iPhone clips were recovered with the
+user's explicit **0.5x / 13 mm equivalent** setting and the static-camera mode:
+
+| Clip | Private run | Frames at 30 fps |
+| ---- | ----------- | ---------------- |
+| `MOCAP_03_EXIT_Hello.MOV` | `20261029-115212-4cd44f5d` | 1,268 |
+| `MOCAP_03_EXIT_Scared-but-come-here.MOV` | `20261029-115508-78ce58f9` | 1,412 |
+
+Both completed recovery, overlay rendering, source-joint verification and the
+source-skeleton FBX round trip. Original video hashes were preserved, and every
+saved intrinsics matrix was checked against the requested nominal 13 mm
+conversion. Both entries are registered under **GVHMR** in the private Motion
+Library, with their original clip names and `(13 mm)` in the titles. This is
+22-joint body recovery; finger articulation is not recovered. Export agreement
+checks do not establish video-to-motion ground-truth accuracy.
+
+Both complete Red previews and FBX exports were checked across all 65 joints
+and all frames, with maximum transport differences of 0.0034 mm for Hello and
+0.0027 mm for Scared-but-come-here. Build and all 70 tests passed. Native
+clipboard transfer was not repeated in the artist scene: the library remains
+configured for the separate writable Cascadeur installation, while the open
+Program Files installation lacks its Motion Library command and upstream
+bridge. Use the configured installation for native copy; these FBX checks do
+not qualify the other installation. No artist scene or installed bridge was
+changed during recovery.
+
 ## iPhone workflow
 
 Record one person, with the full body visible, using the main 1x camera and a

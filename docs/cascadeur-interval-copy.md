@@ -1,11 +1,18 @@
 # Cleaned Dance to an existing character
 
-Ordinary interval paste is **not yet qualified as a faithful transfer** from the
-cleaned Motion Library Red rig onto the unified scene's existing Black rig.
+**Kiha resolved the reported transfer problem by unlocking Center of Mass on
+2026-10-29.** Check the destination character's Center of Mass lock before
+investigating retargeting or rebuilding controller mappings. A locked Center
+of Mass can constrain the transferred motion. This is Kiha's confirmed fix;
+the diagnostic trials below did not quantitatively qualify the unlocked state.
+
 Do not treat a controller-name repair as proof that the animation transfers
 without changes. Preserve the artist's cleaned, unbaked native Dance file.
 
 ## What was checked on this PC
+
+These trials preceded the Center of Mass lock diagnosis. Their failures do
+not establish that transferring onto the existing Black rig is impossible.
 
 On 2026-10-29, the artist saved a separate snapshot of the cleaned Dance tab.
 All native paste checks used disposable source and main-scene copies. The
