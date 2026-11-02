@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
+import { tailnetHosts } from './tools/tailnet-hosts.mjs';
 export default defineConfig({
   plugins:[{
     name:'manual-refresh-source-invalidation',
@@ -13,6 +14,7 @@ export default defineConfig({
     },
   }],
   server: {
+    allowedHosts: tailnetHosts(),
     // Heavy GPU scenes and unsaved artistic settings should survive code edits.
     // Refresh the review tab explicitly after changing renderer code.
     hmr: false,

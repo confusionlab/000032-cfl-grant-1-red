@@ -9,6 +9,8 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "dev:tailnet": "powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools/Start-TailnetDev.ps1 -Https",
+    "share:tailnet": "powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools/Start-TailnetDev.ps1 -Https -Attach",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "mocap": "node tools/mocap-server.mjs",

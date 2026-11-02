@@ -1,11 +1,74 @@
-# PC-wide development access from iPhone
+# Windows web access over Tailscale
+
+## Recommended for the paint app: private HTTPS
+
+On Windows, from this checkout:
+
+```powershell
+# Start the app and configure its private HTTPS address:
+pnpm dev:tailnet
+
+# If the app is already running on localhost:5173, attach HTTPS to it:
+pnpm share:tailnet
+```
+
+Open the **Private Tailscale HTTPS** URL printed by the launcher on the other
+device. Connect that device to the same tailnet. This works over other Wi-Fi
+networks or cellular; the device does not need to be on the PC's home network.
+The PC must be awake, connected to Tailscale, and running the app.
+
+The reusable launcher now supports `-Https`, `-HttpsPort` (default 8443), and
+`-Attach`. It discovers the live machine hostname and proxies a loopback Vite
+server through [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve).
+The backend stays at `127.0.0.1:5173`. The browser gets HTTPS, including a secure
+context for clipboard and cache APIs. Vite permits only the exact connected
+machine's MagicDNS hostname, with localhost remaining usable when Tailscale is
+unavailable. No public Funnel, LAN listener, router forwarding or administrator
+firewall change is needed for this mode.
+
+An occupied HTTPS port is retained if it belongs to another application. On
+this PC the existing HTTPS service on 443 remains intact; the paint app uses
+8443. `-Attach` checks the backend project and its Host header before sharing it.
+The proxy configuration persists in Tailscale, but does not start Vite after a
+reboot: run `pnpm dev:tailnet` again when the app is not running. To stop sharing
+only this endpoint, run `tailscale serve --https=8443 off`; do not reset all
+Serve configuration, which would remove other applications.
+
+For other Vite projects, or after installing the reusable launcher:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$env:USERPROFILE\.local\bin\tailnet-dev.ps1" -Https -Port 5173
+# Inspect the discovered URL without changing anything:
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Start-TailnetDev.ps1 -Https -Check
+```
+
+Paint autosaves and raster caches belong to each browser/origin. Use **Save
+preset / Load preset** to move existing styles from localhost to the HTTPS
+address or to another device. The main Studio's PNG downloads work in the
+viewing browser. The separate workstation-only video/still capture sinks still
+use their local capture workflows; serving the Studio does not move those
+Windows processes onto a phone.
+
+Verified on 2026-11-03: the Windows PC served the page and complete camera
+manifest over valid HTTPS to both the Mac mini and MacBook Pro through their
+live SSH/Tailscale connections. Both remote manifest SHA-256 values matched the
+PC's source file. The existing port-443 proxy was retained. A real iPhone Safari
+session is not part of this verification.
+
+The build and all 75 project tests passed. The full RTX 5090 browser workflow
+also passed using the HTTPS address, including paint thumbnails, controls,
+copy/paste, bank transfer, cache persistence and narrow-screen layout. Private
+evidence is in `local/tailnet-access/verification.json` and
+`local/camera-review/e2e/2026-11-02T15-42-09-673Z/report.json`.
+
+## Alternative: direct HTTP on the Tailscale interface
 
 Windows supports the same direct host-and-port URLs as macOS. Two conditions
 must both hold: the server listens on its Tailscale address, and Windows Firewall
 allows that traffic. A localhost-only listener cannot be reached just by changing
 the URL on another device.
 
-## One-time setup
+### One-time setup for direct HTTP
 
 In **PowerShell as Administrator**, from this checkout:
 
@@ -35,7 +98,7 @@ Check status without administrator privileges:
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Setup-TailnetDev.ps1
 ```
 
-## Future projects
+### Direct HTTP for other projects
 
 From any installed Vite project, in normal PowerShell:
 

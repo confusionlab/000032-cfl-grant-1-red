@@ -53,4 +53,4 @@ if (Test-Path -LiteralPath $helperPath) {
 Copy-Item -LiteralPath $sourceHelper -Destination $helperPath -Force
 if (!$LauncherOnly) { Write-Output 'Installed the persistent tailnet development firewall rule.' }
 Write-Output "Installed $helperPath"
-Write-Output 'Run tailnet-dev.ps1 from any Vite project. Other servers must listen on their Tailscale address as well.'
+Write-Output 'Run tailnet-dev.ps1 -Https from a Vite project for private HTTPS; the default HTTP mode listens directly on Tailscale.'
