@@ -34,6 +34,9 @@ import {yieldTask,waitForGpu} from './tasks';
 import {PigmentField} from './pigmentField';
 import type {SequenceFrame} from './sequences';
 import {meshContourSamples,sourceCornerSelection,SourceVisibility,type SourceTopology,type ContourSample} from './nativeContours';
+import type {PreparedGeometry} from './geometry-data';
+import {encodeGeometry} from './geometry-data';
+import {appearanceOnly,decodeStrokePaths} from './stroke-path-cache';
 
 type Uniforms = Record<string, T.IUniform>;
 const uniform = (value: unknown) => ({ value });
@@ -88,6 +91,9 @@ class StrokeLayer {
   private seedKey = "";
   private detail = 0;
   private originalVariant=false;
+  private cachedTextures:T.DataTexture[]=[];
+  cachedPathData:ReturnType<typeof decodeStrokePaths>|undefined;
+  get pathSegments(){return this.detail;}
   depthMaterial:T.RawShaderMaterial;
   nativeBatches:{attribute:T.InterleavedBufferAttribute;count:number}[]=[];
   constructor(
@@ -333,6 +339,9 @@ class StrokeLayer {
     const p=this.mesh.material.uniforms;p.uBump.value=num(s,"Bump Strength",1);p.uCanvas.value=num(s,"Canvas Strength");p.uColorVariation.value=v4(num(s,"Hue Vairation"),num(s,"Saturation Variation"),num(s,"Value Variation"),0);
   }
   update(s: Settings) {
+    this.cachedTextures.forEach(t=>t.dispose());this.cachedTextures=[];this.cachedPathData=undefined;
+    for(let i=0;i<4;i++)this.mesh.material.uniforms['uState'+i].value=this.state.textures[i];
+    this.mesh.material.uniforms.uPath.value=this.paths[1].texture;
     this.reseed(s);
     const segments = Math.max(
       2,
@@ -453,6 +462,19 @@ class StrokeLayer {
     const guide=original?this.engine.originalFlows[this.description.id===2?1:0].textures(false,1024):this.engine.flow.textures(this.engine.sourceMode==='plate',num(s,"Contour Resolution",160));
     u.uGuide.value=guide.contour;u.uGuideSurface.value=guide.surface;u.uGuideSize.value=guide.size;
     p.uGuide.value=guide.contour;p.uBoundary.value=guide.actor;p.uGuideSurface.value=guide.surface;p.uGuideSize.value=guide.size;
+    const cached=this.engine.cachedPaths.get(this.description.name);
+    if(!this.coveragePass&&cached&&cached.size===this.size&&cached.count===this.count&&cached.detail===segments&&this.engine.pathCacheMatches(cached)){
+      const p=this.mesh.material.uniforms;this.cachedPathData=cached;
+      for(const name of ['state0','state1','state2','state3','path']){
+        const texture=new T.DataTexture(cached.arrays[name] as Float32Array,this.size,name==='path'?this.size*(segments+1):this.size,T.RGBAFormat,T.FloatType);texture.minFilter=T.NearestFilter;texture.magFilter=T.NearestFilter;texture.needsUpdate=true;this.cachedTextures.push(texture);p[name==='path'?'uPath':'uState'+name.at(-1)].value=texture;
+      }
+      p.uPathPoints.value=segments+1;
+      const indices=cached.arrays.indices as Float32Array,indexBuffer=new T.InstancedInterleavedBuffer(indices,1);
+      this.nativeBatches=[];for(let i=0;i<indices.length;i+=512)this.nativeBatches.push({attribute:new T.InterleavedBufferAttribute(indexBuffer,1,i),count:Math.min(512,indices.length-i)});
+      this.mesh.geometry.setAttribute('aIndex',new T.InterleavedBufferAttribute(indexBuffer,1,0));this.mesh.geometry.instanceCount=indices.length;
+      this.engine.pathStats.restores++;return;
+    }
+    this.engine.pathStats.calculations++;
     this.engine.pass(this.stateMaterial, this.state);
     if(original){
       // Seed candidates cover the camera plane, but only the visible source
@@ -481,6 +503,7 @@ class StrokeLayer {
     }else{this.engine.pass(this.pathMaterials[0],this.paths[0]);this.engine.pass(this.pathMaterials[1],this.paths[1]);}
   }
   dispose() {
+    this.cachedTextures.forEach(t=>t.dispose());
     this.coverageMaterial.dispose();this.coverageMesh.geometry.dispose();
     this.paths.forEach(t=>t.dispose());this.pathMaterials.forEach(m=>m.dispose());
     this.nativeCurveTargets.forEach(t=>t.dispose());this.nativeCurveMaterials.forEach(m=>m.dispose());
@@ -495,6 +518,25 @@ class StrokeLayer {
 }
 
 export class PaintEngine {
+  readonly geometryStats={preparedFrames:0,contourBuilds:0,seedBuilds:0};
+  readonly pathStats={calculations:0,restores:0};
+  cachedPaths=new Map<string,ReturnType<typeof decodeStrokePaths>>();
+  pathCacheMatches(cached:ReturnType<typeof decodeStrokePaths>){return cached.width===this.canvas.width&&cached.height===this.canvas.height&&cached.quality===Number(this.renderQuality);}
+  useCachedPaths(buffers:Map<string,ArrayBuffer>){this.cachedPaths=new Map([...buffers].map(([name,buffer])=>[name,decodeStrokePaths(buffer)]));}
+  captureStrokePaths(){
+    const buffers=new Map<string,ArrayBuffer>();
+    for(const layer of this.layers){
+      if(this.hiddenLayers.has(layer.description.name))continue;
+      const arrays:Record<string,Float32Array|Float64Array>={meta:new Float64Array([layer.size,layer.count,layer.pathSegments,this.canvas.width,this.canvas.height,Number(this.renderQuality)])};
+      if(layer.cachedPathData){for(const name of ['state0','state1','state2','state3','path','indices'])arrays[name]=layer.cachedPathData.arrays[name] as Float32Array;}
+      else{
+        for(let i=0;i<4;i++){const data=new Float32Array(layer.size*layer.size*4);this.renderer.readRenderTargetPixels(layer.state,0,0,layer.size,layer.size,data,undefined,i);arrays['state'+i]=data;}
+        const points=layer.mesh.material.uniforms.uPathPoints.value as number,data=new Float32Array(layer.size*layer.size*points*4);this.renderer.readRenderTargetPixels(layer.paths[1],0,0,layer.size,layer.size*points,data);arrays.path=data;
+        const attribute=layer.mesh.geometry.getAttribute('aIndex');arrays.indices=Float32Array.from({length:layer.mesh.geometry.instanceCount},(_,i)=>attribute.getX(i));
+      }
+      buffers.set(layer.description.name,encodeGeometry(arrays));
+    }return buffers;
+  }
   nativeSeedRevision=0;
   private nativeSeedSource:{data:Float32Array;triangles:Uint32Array;parts:SequenceFrame['parts'];selection?:Uint8Array}|null=null;
   private nativeSeedCache=new Map<string,ScreenSeed[]>();
@@ -885,10 +927,12 @@ export class PaintEngine {
     return this.gltf!.animations.map((c) => c.name);
   }
   /** Evaluated raw source geometry, including GN animation, never painted data. */
-  setSequenceFrame(frame:SequenceFrame,data:Float32Array,lighting:T.Texture,fps:number,resolution=this.shot.resolution,occluder:Float32Array|null=null,pigmentLighting:T.Texture|null=null,seedTriangles:Uint32Array|null=null,topology:SourceTopology[]|null=null,transmissionLighting:T.Texture|null=null){
+  setSequenceFrame(frame:SequenceFrame,data:Float32Array,lighting:T.Texture,fps:number,resolution=this.shot.resolution,occluder:Float32Array|null=null,pigmentLighting:T.Texture|null=null,seedTriangles:Uint32Array|null=null,topology:SourceTopology[]|null=null,transmissionLighting:T.Texture|null=null,prepared?:PreparedGeometry){
+    this.cachedPaths.clear();
     this.nativeVisibility?.dispose();this.nativeVisibility=null;
     this.nativeTopology=topology;this.nativeContourCache.clear();this.nativeSourceHeight=resolution[1];
     this.nativeSeedSource=seedTriangles?{data,triangles:seedTriangles,parts:frame.parts}:null;this.nativeSeedRevision++;this.nativeSeedCache.clear();
+    if(prepared&&this.nativeSeedSource){this.nativeSeedSource.selection=prepared.selection;this.nativeContourCache=new Map(prepared.contours);this.nativeSeedCache=new Map(prepared.seeds);this.geometryStats.preparedFrames++;}
     if(!this.sequenceRestore)this.sequenceRestore={camera:this.camera.matrixWorld.clone(),projection:this.camera.projectionMatrix.clone(),aspect:this.aspect,fps:this.shot.fps,time:this.time,roles:new Map(this.roleMap),materials:new Map(this.originalMaterials)};
     this.playing=false;this.mixer?.stopAllAction();if(this.gltf)this.gltf.scene.visible=false;
     for(const o of [...this.sequenceGroup.children]){const mesh=o as T.Mesh;mesh.geometry.dispose();(mesh.material as T.Material).dispose();this.sequenceGroup.remove(mesh);}
@@ -919,7 +963,7 @@ export class PaintEngine {
   get sequenceActive(){return this.sequenceRestore!==null;}
   assignedSourceSeeds(role:number,density:number,threshold:number,seed:number){
     const source=this.nativeSeedSource;if(!source)return null;const group=role===2?2:1,key=[group,density,threshold,seed].join('/');let cloud=this.nativeSeedCache.get(key);
-    if(!cloud){this.nativeVisibility??=new SourceVisibility(source.data,source.parts,this.camera,this.nativeTopology??[]);source.selection??=sourceCornerSelection(source.data,source.parts,this.camera,this.nativeVisibility);cloud=sourceMeshSeeds(source.data,source.triangles,source.parts,group,density*2**density*2*threshold,seed,this.camera.matrixWorld.elements,this.camera.matrixWorldInverse.elements,this.camera.projectionMatrix.elements,1000000,source.selection);this.nativeSeedCache.set(key,cloud);}
+    if(!cloud){if(!source.selection){this.nativeVisibility??=new SourceVisibility(source.data,source.parts,this.camera,this.nativeTopology??[]);source.selection=sourceCornerSelection(source.data,source.parts,this.camera,this.nativeVisibility);}this.geometryStats.seedBuilds++;cloud=sourceMeshSeeds(source.data,source.triangles,source.parts,group,density*2**density*2*threshold,seed,this.camera.matrixWorld.elements,this.camera.matrixWorldInverse.elements,this.camera.projectionMatrix.elements,1000000,source.selection);this.nativeSeedCache.set(key,cloud);}
     return cloud.filter(p=>p.role===role);
   }
   clearSequence(){
@@ -962,11 +1006,11 @@ export class PaintEngine {
   }
   updateLayer(name:string,settings:Settings){
     const previous=this.settings.get(name);if(JSON.stringify(previous)===JSON.stringify(settings))return;
-    const drawOnly=new Set(["Bump Strength","Canvas Strength","Canvas Scale","Hue Vairation","Saturation Variation","Value Variation"]);
+    const drawOnly=appearanceOnly;
     const changed=Object.keys(settings).filter(k=>JSON.stringify(previous?.[k])!==JSON.stringify(settings[k]));
     this.settings.set(name,structuredClone(settings));
     if(previous&&changed.every(k=>drawOnly.has(k))){for(const layer of [...this.layers,...this.fills.flat()])if(layer.description.name===name)layer.updateAppearance(settings);}
-    else{this.changedLayers.add(name);this.stateDirty=true;}
+    else{this.cachedPaths.delete(name);this.changedLayers.add(name);this.stateDirty=true;}
     this.requestRender();
   }
   hiddenLayers = new Set<string>();
@@ -1102,6 +1146,8 @@ export class PaintEngine {
     if(this.pigmentDirty){this.pigmentColor=this.sequencePigmentLighting||this.sequenceTransmissionLighting?(this.pigmentField.enabled&&this.sequencePigmentLighting?this.sequencePigmentLighting:this.sequenceTransmissionLighting??this.sourceColor):this.pigmentField.render(this.renderer,this.camera,this.sourceColor!,this.roleMap.keys(),(source,target)=>{this.copyMaterial.uniforms.uImage.value=source;this.pass(this.copyMaterial,target);});for(const layer of [...this.layers,...this.fills.flat()])layer.uniforms.uColor.value=this.pigmentColor;this.pigmentDirty=false;}
     if (this.stateDirty && this.renderMode === "paint") {
       const t = performance.now();
+      const cachedGuides=this.layers.every(layer=>this.hiddenLayers.has(layer.description.name)||(!flag(this.settings.get(layer.description.name)??{},'Fill Coverage')&&this.cachedPaths.has(layer.description.name)&&this.pathCacheMatches(this.cachedPaths.get(layer.description.name)!)));
+      if(!cachedGuides){
       if([...this.settings.values()].some(s=>flag(s,'Original Demo'))){for(const layer of [1,2]){const topology=this.nativeTopology?.find(t=>t.layer===layer),flow=this.originalFlows[layer-1];if(topology&&this.nativeSeedSource){let samples=this.nativeContourCache.get(layer);if(!samples){this.nativeVisibility??=new SourceVisibility(this.nativeSeedSource.data,this.nativeSeedSource.parts,this.camera,this.nativeTopology??[]);samples=meshContourSamples(topology,this.nativeSeedSource.data,this.camera,this.aspect,this.nativeSourceHeight,1,this.nativeVisibility);this.nativeContourCache.set(layer,samples);}flow.updateSamples(samples,this.aspect,2770,this.nativeSeedRevision,(m,t)=>this.pass(m,t));}else flow.update(this.labels!,this.normals!,this.aspect,1024,this.guideVersion,(m,t)=>this.pass(m,t),1);}}
       this.flow.update(
         this.labels!,
@@ -1115,6 +1161,7 @@ export class PaintEngine {
         this.guideVersion,
         (m, t) => this.pass(m, t),
       );
+      }
       // Coverage is measured within each layer. Background alpha must never
       // convince a character's gap detector that its hand/leg is already painted.
       for (let i = 0; i < this.layers.length; i++) {
@@ -1235,9 +1282,9 @@ export class PaintEngine {
     result._render=[{contextLost:this.renderer.getContext().isContextLost(),mode:this.renderMode,sourceMode:this.sourceMode,pigmentEnabled:this.pigmentField.enabled,originalPigmentLighting:!!this.sequencePigmentLighting,sourceDepthRanges:Object.fromEntries(this.nativeDepthRanges),aspect:this.aspect,canvas:[this.canvas.width,this.canvas.height],projection:this.camera.projectionMatrix.toArray(),sourceImage:[image?.width,image?.height],sourceCenter:pixel,layers:this.layers.map(l=>({name:l.description.name,visible:l.mesh.visible,candidates:l.count,instances:l.mesh.geometry.instanceCount,aspect:l.uniforms.uAspect.value}))}];
     result._strokeSummary=[];const fingerprint=(arrays:Float32Array[])=>{let hash=2166136261;for(const values of arrays){const bits=new Uint32Array(values.buffer,values.byteOffset,values.length);for(const bit of bits)hash=Math.imul(hash^bit,16777619);}return (hash>>>0).toString(16).padStart(8,'0');};
     for(const layer of [...this.layers,...this.fills.flat()]){
-      const buffers=[0,1,2,3].map(i=>{const data=new Float32Array(layer.size*layer.size*4);this.renderer.readRenderTargetPixels(layer.state,0,0,layer.size,layer.size,data,undefined,i);return data;});
-      const points=Number(layer.mesh.material.uniforms.uPathPoints.value),paths=new Float32Array(layer.size*layer.size*points*4);
-      this.renderer.readRenderTargetPixels(layer.paths[1],0,0,layer.size,layer.size*points,paths);
+      const buffers=[0,1,2,3].map(i=>{if(layer.cachedPathData)return layer.cachedPathData.arrays['state'+i] as Float32Array;const data=new Float32Array(layer.size*layer.size*4);this.renderer.readRenderTargetPixels(layer.state,0,0,layer.size,layer.size,data,undefined,i);return data;});
+      const points=Number(layer.mesh.material.uniforms.uPathPoints.value),paths=layer.cachedPathData?.arrays.path as Float32Array??new Float32Array(layer.size*layer.size*points*4);
+      if(!layer.cachedPathData)this.renderer.readRenderTargetPixels(layer.paths[1],0,0,layer.size,layer.size*points,paths);
       if(compact){let count=0;const widths:number[]=[],lengths:number[]=[];for(let i=0;i<layer.count;i++)if(buffers[2][i*4+3]>.5){count++;widths.push(buffers[0][i*4+3]);lengths.push(buffers[0][i*4+2]);}const q=(values:number[])=>{values.sort((a,b)=>a-b);return [.1,.5,.9].map(p=>values[Math.floor((values.length-1)*p)]??0);};result._strokeSummary.push({layer:layer.description.name,pass:layer.coveragePass,count,stateHash:fingerprint(buffers),pathHash:fingerprint([paths]),widths:q(widths),lengths:q(lengths)});continue;}
       const name=layer.description.name;result[name]??=[];
       for(let i=0;i<layer.count;i++)if(buffers[2][i*4+3]>.5)result[name].push({id:layer.coveragePass>0?buffers[3][i*4+2]:layer.seedIds[i],pass:layer.coveragePass,path:Array.from({length:points},(_,j)=>Array.from(paths.slice(i*4+j*layer.size*layer.size*4,i*4+j*layer.size*layer.size*4+4))),shape:Array.from(buffers[0].slice(i*4,i*4+4)),style:Array.from(buffers[1].slice(i*4,i*4+4)),source:Array.from(buffers[3].slice(i*4,i*4+4))});

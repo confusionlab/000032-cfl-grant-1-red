@@ -14,6 +14,8 @@ import {previewKey} from './paint-preview-cache';
 import {resolveSettings,type Preset,type Settings} from './model';
 import type {ProjectSync} from './project-sync';
 import type {CameraLayout,CameraSelection,StudioPreferences} from './project-state';
+import {GeometryCache,geometrySeedRequests,geometryIdentity,arrayHash,artifactKey} from './geometry-cache';
+import {pathSettings,decodeStrokePaths} from './stroke-path-cache';
 
 export function installAnimationStudio(
   engine: PaintEngine,
@@ -65,6 +67,57 @@ export function installAnimationStudio(
   let requestedIndex=0,seeking=false;
   let gridMode=false;
   let columns=3;
+  const geometryCache=new GeometryCache();
+  let calculating=false,cancelCalculation=false;
+  $('#camera-layout').insertAdjacentHTML('beforeend','<button id="calculate-paths" title="After exporting Blender camera inputs, prepare stroke paths for every camera point and preview size">Calculate paths</button><button id="cancel-paths" class="hidden">Stop calculation</button><span id="path-status" role="status" aria-live="polite"></span>');
+  const settingsFor=(preset:Preset)=>engine.shot.layers.map(l=>({role:l.id,settings:resolveSettings(preset.global,engine.shot.profiles[l.profile],preset.scene,preset.layers[l.name])}));
+  const sourceFrame=(profile:Sequence,frame:SequenceFrame)=>({...frame,parts:frame.parts.map(p=>({...p,role:profile.appearance==='original-demo/1'&&p.name==='combined'?2:p.role}))});
+  async function prepareFrame(libraryAssets:AnimationAssets,profile:Sequence,frame:SequenceFrame,resolution:number[],preset:Preset,quality:boolean,width=engine.canvas.width){
+    const result=await libraryAssets.frame({...profile,resolution},frame);
+    try{
+      const prepared=result.seedTriangles&&result.topology?await geometryCache.prepare({data:result.data,triangles:result.seedTriangles,topology:result.topology,frame:sourceFrame(profile,frame),resolution},geometrySeedRequests(settingsFor(preset),quality,Math.floor(frame.frame/profile.fps*profile.fps))):undefined;
+      const source=await geometryIdentity({data:result.data,triangles:result.seedTriangles??new Uint32Array(),topology:result.topology??[],frame:sourceFrame(profile,frame),resolution});
+      const light=await Promise.all([result.lighting,result.pigmentLighting,result.transmissionLighting].map(t=>t?arrayHash((t as import('three').DataTexture).image.data!):null));
+      const pathKeys=new Map(await Promise.all(settingsFor(preset).map(async l=>[engine.shot.layers.find(s=>s.id===l.role)!.name,await artifactKey({version:'stroke-paths/1',source,light,depth:frame.sourceDepthRanges,occluders:frame.colorOccluders,layer:l.role,width,quality,frame:l.settings['Random Seed Per Frame']?Math.floor(frame.frame/profile.fps*profile.fps):0,settings:pathSettings(l.settings)})] as const)));
+      const paths=new Map<string,ArrayBuffer>();await Promise.all([...pathKeys].map(async([name,key])=>{const buffer=await geometryCache.getArtifact(key,decodeStrokePaths);if(buffer)paths.set(name,buffer);}));
+      return {...result,prepared,paths,pathKeys};
+    }catch(error){result.lighting.dispose();result.pigmentLighting?.dispose();result.transmissionLighting?.dispose();throw error;}
+  }
+  $('#cancel-paths').onclick=()=>{cancelCalculation=true;$('#path-status').textContent='Stopping calculation…';};
+  $('#calculate-paths').onclick=async()=>{
+    const marks=previewMarks();if(!marks||!assets||calculating)return;
+    hooks.flush();calculating=true;cancelCalculation=false;
+    $<HTMLButtonElement>('#calculate-paths').disabled=true;$('#cancel-paths').classList.remove('hidden');
+    const quality=engine.renderQuality,outputWidth=engine.canvas.width,libraryAssets=assets,before=geometryCache.stats.writeFailures;
+    const jobs=marks.map((mark,i)=>{const profile=profileFor(mark);return {mark,frame:selected!.frames[i],profile,preset:structuredClone(hooks.presetFor(profile))};});
+    let done=0;let paint:PaintEngine|undefined;
+    try{
+      for(const {mark,frame,profile,preset} of jobs){
+        if(cancelCalculation)break;
+        $('#path-status').textContent=`Calculating paths · ${done+1}/${jobs.length}`;
+        await new Promise(resolve=>setTimeout(resolve,0));
+        for(const width of new Set([640,1280,outputWidth])){
+          const variants=settingsFor(preset).some(l=>l.settings['Random Seed Per Frame'])&&frame.frame!==mark.source.frame?[frame,mark.source]:[frame];
+          for(const cacheFrame of variants){
+          if(cancelCalculation)break;
+          const qualityForWidth=width===outputWidth?quality:true;
+          const result=await prepareFrame(libraryAssets,profile,cacheFrame,mark.source.resolution,preset,qualityForWidth,width);
+          if(result.paths.size===engine.shot.layers.length){result.lighting.dispose();result.pigmentLighting?.dispose();result.transmissionLighting?.dispose();continue;}
+          if(!paint){paint=new PaintEngine(document.createElement('canvas'),structuredClone(engine.shot));paint.suspendPreview=true;paint.renderMode='source';await paint.load(()=>{});await paint.loadOriginalCanvas();}
+          for(const layer of paint.shot.layers){paint.updateLayer(layer.name,resolveSettings(preset.global,paint.shot.profiles[layer.profile],preset.scene,preset.layers[layer.name]));paint.setLayerVisible(layer.name,true);}
+          paint.renderQuality=qualityForWidth;paint.resize(width);
+          paint.setSequenceFrame(sourceFrame(profile,cacheFrame),result.data,result.lighting,profile.fps,mark.source.resolution,result.occluder,result.pigmentLighting,result.seedTriangles,result.topology,result.transmissionLighting,result.prepared);
+          paint.useCachedPaths(result.paths);paint.setMode('paint');
+          const beforePaths=paint.pathStats.calculations;paint.render(false);geometryCache.stats.pathCalculations+=paint.pathStats.calculations-beforePaths;
+          for(const [name,buffer] of paint.captureStrokePaths())if(!result.paths.has(name))await geometryCache.putArtifact(result.pathKeys.get(name)!,buffer);
+          }
+        }
+        if(cancelCalculation)break;done++;
+      }
+      $('#path-status').textContent=`${cancelCalculation?'Stopped':'Paths ready'} · ${done}/${jobs.length}`+(geometryCache.stats.writeFailures>before?' · PC cache unavailable; kept in this tab':' · saved on PC');
+    }catch(error){$('#path-status').textContent='Path calculation failed: '+String(error);}
+    finally{paint?.dispose();calculating=false;$<HTMLButtonElement>('#calculate-paths').disabled=false;$('#cancel-paths').classList.add('hidden');}
+  };
   try{const preferences=JSON.parse(localStorage.getItem('custom-paint-camera-layout/1')??'{}');gridMode=preferences.view==='grid';columns=Math.max(1,Math.min(6,Math.round(preferences.columns)||3));}catch{/* defaults */}
   const savedLayout=hooks.project?.get<CameraLayout>('ui/layout');if(savedLayout){gridMode=savedLayout.view==='grid';columns=savedLayout.columns;}
   type Clipboard = {schema:'custom-paint-style-clipboard/1';preset:Preset}|{schema:'custom-paint-layer-clipboard/1';layer:string;properties:Settings};
@@ -113,10 +166,11 @@ export function installAnimationStudio(
         try{await paint.load(()=>{});await paint.loadOriginalCanvas();return paint;}catch(error){paint.dispose();thumbnailEngine=undefined;throw error;}
       })();
       const paint=await thumbnailEngine;
-      const result=await libraryAssets.frame({...profile,resolution:frame.resolution},frame);
+      const result=await prepareFrame(libraryAssets,profile,frame,frame.resolution,preset,true,width);
       paint.updatePost(preset.post??{embossStrength:0,embossDirection:0,aberration:0,noise:0,chromaNoise:0});
       for(const layer of paint.shot.layers){paint.updateLayer(layer.name,resolveSettings(preset.global,paint.shot.profiles[layer.profile],preset.scene,preset.layers[layer.name]));paint.setLayerVisible(layer.name,!preset.hiddenLayers?.includes(layer.name));}
-      paint.setSequenceFrame(frame,result.data,result.lighting,frame.fps,frame.resolution,result.occluder,result.pigmentLighting,result.seedTriangles,result.topology,result.transmissionLighting);
+      paint.setSequenceFrame(sourceFrame(profile,frame),result.data,result.lighting,frame.fps,frame.resolution,result.occluder,result.pigmentLighting,result.seedTriangles,result.topology,result.transmissionLighting,result.prepared);
+      paint.useCachedPaths(result.paths);
       try{return await paint.exportPng(width,4,false);}catch(error){if(paint.renderer.getContext().isContextLost()){paint.dispose();thumbnailEngine=undefined;}throw error;}
     }};
   }});
@@ -230,9 +284,9 @@ export function installAnimationStudio(
       index: number;
       session: number;
     },
-    Awaited<ReturnType<AnimationAssets["frame"]>>
+    Awaited<ReturnType<typeof prepareFrame>>
   >(
-    (t) => t.assets.frame(t.sequence, t.frame),
+    t=>{const mark=previewMarks()?.[t.index],profile=mark?profileFor(mark):t.sequence;return prepareFrame(t.assets,profile,t.frame,mark?.source.resolution??profile.resolution,hooks.presetFor(profile),engine.renderQuality);},
     (result, t) => {
       if (t.session !== session || !active) {
         result.lighting.dispose();
@@ -262,7 +316,9 @@ export function installAnimationStudio(
         result.seedTriangles,
         result.topology,
         result.transmissionLighting,
+        result.prepared,
       );
+      engine.useCachedPaths(result.paths);
       if (!exporting&&!(gridMode&&previewMarks())) engine.render();
       if (engine.renderer.getContext().isContextLost())
         throw new Error(
@@ -610,5 +666,6 @@ export function installAnimationStudio(
     get gridCacheStats(){return {...grid.cache.stats,bytes:grid.cache.byteLength};},
     get fastPreviewHits(){return fastPreviewHits;},
     get assetCacheStats(){return {...assets?.stats,bytes:assets?.byteLength,decodedBytes:assets?.decodedByteLength};},
+    get geometryCacheStats(){return {...geometryCache.stats};},
   };
 }

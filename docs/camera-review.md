@@ -231,6 +231,32 @@ Thumbnails use four film samples at 640 px, or 1280 px in one-column view. They
 are previews; the existing 4K export retains its own sample quality. No reference
 PNG or Blender final render supplies thumbnail pixels.
 
+### Calculate paths
+
+After exporting updated Blender camera inputs and refreshing the Studio, click
+**Calculate paths**. This prepares every camera point at 640 px, 1280 px and the
+current preview width. It captures the evaluated GPU stroke states, visible
+instance order and ribbon paths using the real source inputs and current paint
+settings. It does not change the live Blender scene or export new source inputs.
+Progress and a **Stop calculation** button remain available. Paint styles are
+captured when the calculation starts; the calculation does not alter them.
+
+Artifacts are compressed in the PC Drive `Paint Studio/geometry-cache` folder
+and served to other devices. The cache uses up to 2 GiB of compressed disk data
+and 64 MiB of per-tab artifact memory, removing old derived entries as needed.
+New pages/devices can reuse PC results. Repeating Calculate reuses matching
+entries. This is separate from the browser's raster-thumbnail cache below.
+
+Keys include actual geometry/lighting content, evaluated camera, source depth,
+layer, path settings, seed/frame when randomized, output size and density mode.
+Changing those inputs rebuilds the affected entries. Post effects, layer
+visibility and draw-only color/canvas/bump changes retain reusable paths.
+On a miss, normal live generation remains available. Optional native topology
+exports additionally cache CPU visibility, mesh contours and seed placement;
+those calculations run in a worker. Existing Simple Blender exports work
+without requiring topology files. Shader rasterization, source-buffer uploads
+and final painting still run on the viewing device.
+
 Raster caching uses 32 MiB of memory and up to 96 MiB/192 IndexedDB entries.
 Offscreen image URLs are released. Keys include the versioned source inputs,
 camera/sample data, complete style, visibility, size and quality, so editing a

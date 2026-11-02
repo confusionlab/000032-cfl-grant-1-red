@@ -2,8 +2,9 @@ import { defineConfig } from "vite";
 import { resolve } from "node:path";
 import { tailnetHosts } from './tools/tailnet-hosts.mjs';
 import { projectStoragePlugin } from './tools/project-store.mjs';
+import { geometryCachePlugin } from './tools/geometry-cache.mjs';
 export default defineConfig({
-  plugins:[projectStoragePlugin(),{
+  plugins:[projectStoragePlugin(),geometryCachePlugin(),{
     name:'manual-refresh-source-invalidation',
     configureServer(server){
       const source=resolve('src').replaceAll('\\','/')+'/';

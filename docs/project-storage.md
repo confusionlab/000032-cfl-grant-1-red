@@ -20,6 +20,13 @@ last selected scene/camera. Rebuildable raster previews stay in the browser's
 bounded cache. Source assets and Blender/Cascadeur files keep their existing
 locations and are never modified by the state API.
 
+**Calculate paths** stores reusable stroke geometry separately in
+`Paint Studio/geometry-cache` on the PC Drive. These compressed, rebuildable
+artifacts are shared with other devices through the PC, with a 2 GiB disk limit.
+See [camera-review.md](camera-review.md#calculate-paths) for preparation and
+invalidation rules. Authored settings continue to use `project-state.json` and
+its revision backups.
+
 ## Everyday use
 
 Refresh an existing Studio tab once after this update. Its old camera bank is

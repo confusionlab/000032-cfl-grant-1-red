@@ -736,6 +736,7 @@ input {
 .layer-select:hover {background:transparent;}
 .layer.copy-target {outline:1px solid var(--accent);outline-offset:-1px;}
 #copy-selection {font-size:12px;color:var(--accent);}
+#path-status {font-size:11px;color:var(--accent);}
 #camera-columns {width:52px;padding:5px;background:#151719;color:#eee;border:1px solid #555;border-radius:4px;}
 #camera-style-status {font-size:11px;color:var(--accent);}
 .camera-grid {flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(var(--camera-columns,3),minmax(0,1fr));align-content:start;gap:12px;padding:14px;scrollbar-gutter:stable;background:#17191b;}

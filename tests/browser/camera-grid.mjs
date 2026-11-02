@@ -243,6 +243,30 @@ try {
     count,
     cache: await evaluate("customPaint.animation.gridCacheStats"),
   });
+  const pathSummary='customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0&&!customPaint.engine.hiddenLayers.has(s.layer))';
+  const originalPaths=await evaluate(pathSummary);
+  await click('#calculate-paths');
+  await until(()=>evaluate('document.querySelector("#path-status").textContent.startsWith("Paths ready")'), 'calculate geometry for every camera point',600000);
+  assert.ok((await evaluate('document.querySelector("#path-status").textContent')).includes(`${count}/${count}`));
+  assert.equal(await evaluate('customPaint.animation.geometryCacheStats.writeFailures'),0);
+  const prepared=await evaluate('customPaint.animation.geometryCacheStats');
+  check('Calculate paths prepares every camera point on the PC',prepared);
+  await click('#calculate-paths');
+  await until(()=>evaluate('document.querySelector("#path-status").textContent.startsWith("Paths ready")'), 'reuse prepared geometry',300000);
+  const reused=await evaluate('customPaint.animation.geometryCacheStats');
+  assert.equal(reused.baseCalculations,prepared.baseCalculations);
+  assert.equal(reused.seedCalculations,prepared.seedCalculations);
+  assert.equal(reused.pathCalculations,prepared.pathCalculations);
+  check('second Calculate paths reuses shared artifacts without geometry calculations',reused);
+  await click('#camera-timeline');await click('#mark-track button.active');await ready();
+  assert.ok(await evaluate('customPaint.engine.pathStats.restores>0'),'Prepared GPU stroke paths must restore in the live renderer');
+  assert.deepEqual(await evaluate(pathSummary),originalPaths,'Cached stroke states and paths must be bit-identical');
+  check('restored GPU stroke states and paths match the uncached renderer exactly');
+  await evaluate('customPaint.projectSync.flush()');await evaluate('window.customPaint=undefined');await cdp('Page.reload');await ready();
+  assert.ok(await evaluate('customPaint.animation.geometryCacheStats.pcHits>0&&customPaint.engine.pathStats.restores>0'));
+  assert.deepEqual(await evaluate(pathSummary),originalPaths);
+  check('a fresh page restores shared PC stroke paths without rebuilding them');
+  await click('#camera-grid-view');
   await evaluate(
     'document.querySelector("#camera-columns").value="1";document.querySelector("#camera-columns").dispatchEvent(new Event("change"));',
   );

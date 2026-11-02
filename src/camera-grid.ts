@@ -136,6 +136,7 @@ export class CameraGrid {
     this.active = active;
     this.root.classList.toggle("hidden", !active);
     if (active) {
+      this.select(this.selected);
       for (const i of this.visible) this.pending.add(i);
       void this.pump();
     }
