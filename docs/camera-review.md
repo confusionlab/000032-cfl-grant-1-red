@@ -197,17 +197,23 @@ separate empty process. It never opens or saves an artist file.
 ## Studio timeline and grid
 
 Use **Timeline / Grid** in the Studio toolbar. Grid shows one browser-painted
-thumbnail for every camera point in the selected edit or source scene. The
+thumbnail for every camera point in the full edit. The
 **Columns** input accepts 1–6; one column fits the complete image into the
 available preview area with `object-fit: contain`. Selecting a card updates the
 same paint controls as the timeline. Repeated camera IDs share styles.
 
-**Copy style / Paste style**, or **Ctrl+C / Ctrl+V** on Windows and **Cmd+C /
-Cmd+V** on macOS, copy all layer, scene, project, post and visibility settings.
+Selecting a camera point sets **Copy camera / Paste camera** to copy all layer,
+scene, project, post and visibility settings. Selecting a layer in the sidebar
+sets **Copy layer / Paste layer** to copy that layer's effective paint controls,
+including inherited values. Select another layer to paste, for example Red to
+Black. Layer paste retains the destination source metadata, other layers, post
+and visibility. Both modes use **Ctrl+C / Ctrl+V** on Windows and **Cmd+C /
+Cmd+V** on macOS. The toolbar names the active copy/paste target. A layer clipboard
+can only paste onto a layer; a camera clipboard can only paste onto a camera.
 Ordinary text/input editing keeps its normal shortcuts. Arrow keys navigate;
 Up/Down move a grid row, Page Up/Down move one camera, and Home/End select the
 first/last point. Rapid requests commit only the latest frame, and a clipboard
-read cannot paste onto a different camera if navigation finishes in the meantime.
+read cannot paste onto a different camera or layer if selection changes in the meantime.
 
 The Studio's portable bank remains `custom-paint-studio-marks/1`, with optional camera
 configuration metadata for backward compatibility. **Save preset / Load

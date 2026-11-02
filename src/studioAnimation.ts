@@ -11,7 +11,7 @@ import {buildEditPreview, type EditPreview, type PreviewMark} from './simple-edi
 import {cameraStyleId} from './camera-marks';
 import {CameraGrid} from './camera-grid';
 import {previewKey} from './paint-preview-cache';
-import {resolveSettings,type Preset} from './model';
+import {resolveSettings,type Preset,type Settings} from './model';
 import type {ProjectSync} from './project-sync';
 import type {CameraLayout,CameraSelection,StudioPreferences} from './project-state';
 
@@ -26,6 +26,8 @@ export function installAnimationStudio(
     preset?: () => unknown;
     presetFor:(s:Sequence)=>Preset;
     applyPreset:(value:unknown)=>void;
+    layerProperties:(name:string)=>Settings;
+    applyLayerProperties:(name:string,value:unknown)=>void;
     project?:ProjectSync;
   },
 ) {
@@ -65,7 +67,27 @@ export function installAnimationStudio(
   let columns=3;
   try{const preferences=JSON.parse(localStorage.getItem('custom-paint-camera-layout/1')??'{}');gridMode=preferences.view==='grid';columns=Math.max(1,Math.min(6,Math.round(preferences.columns)||3));}catch{/* defaults */}
   const savedLayout=hooks.project?.get<CameraLayout>('ui/layout');if(savedLayout){gridMode=savedLayout.view==='grid';columns=savedLayout.columns;}
-  let clipboard:Preset|undefined;
+  type Clipboard = {schema:'custom-paint-style-clipboard/1';preset:Preset}|{schema:'custom-paint-layer-clipboard/1';layer:string;properties:Settings};
+  let clipboard:Clipboard|undefined;
+  let selection:{kind:'camera'}|{kind:'layer';name:string}={kind:'camera'};
+  let selectionVersion=0;
+  $('#camera-copy').insertAdjacentHTML('beforebegin','<span id="copy-selection" aria-live="polite"></span>');
+  function syncSelection(){
+    const layer=selection.kind==='layer'?selection.name:undefined;
+    $('#camera-layout').dataset.selection=layer?'layer':'camera';
+    $('#copy-selection').textContent=layer?`Layer: ${layer}`:`Camera point ${index+1}`;
+    $('#camera-copy').textContent=layer?'Copy layer':'Copy camera';
+    $('#camera-paste').textContent=layer?'Paste layer':'Paste camera';
+    $('#camera-copy').title=layer?`Copy ${layer} paint properties · Ctrl/Cmd+C`:'Copy all layers + post + visibility · Ctrl/Cmd+C';
+    $('#camera-paste').title=layer?`Paste paint properties onto ${layer} · Ctrl/Cmd+V`:'Paste full camera style · Ctrl/Cmd+V';
+    for(const button of document.querySelectorAll<HTMLButtonElement>('[data-select-layer]')){
+      const selected=button.dataset.selectLayer===layer;
+      button.setAttribute('aria-pressed',String(selected));button.closest('.layer')?.classList.toggle('copy-target',selected);
+    }
+  }
+  function selectLayer(name:string){selection={kind:'layer',name};selectionVersion++;styleStatus('');syncSelection();}
+  function selectCamera(){selection={kind:'camera'};selectionVersion++;styleStatus('');syncSelection();}
+  syncSelection();
   let quickPreviewUrl:string|undefined,fastPreviewHits=0;
   function clearQuickPreview(){const image=$<HTMLImageElement>('#camera-fast-preview');image.classList.add('hidden');image.removeAttribute('src');if(quickPreviewUrl)URL.revokeObjectURL(quickPreviewUrl);quickPreviewUrl=undefined;}
   async function showQuickPreview(mark:PreviewMark,revision:number){
@@ -118,19 +140,33 @@ export function installAnimationStudio(
   $('#camera-columns').onchange=()=>{const value=Number($<HTMLInputElement>('#camera-columns').value);columns=Number.isFinite(value)?Math.max(1,Math.min(6,Math.round(value))):3;$<HTMLInputElement>('#camera-columns').value=String(columns);grid.setColumns(columns);setGridMode(gridMode,true);};
   function styleStatus(message:string){$('#camera-style-status').textContent=message;}
   async function copyStyle(){
-    if(!previewMarks()||loading||seeking)return;
-    hooks.flush();clipboard=structuredClone(hooks.presetFor(profileFor(previewMarks()![index])));
-    try{await navigator.clipboard?.writeText(JSON.stringify({schema:'custom-paint-style-clipboard/1',preset:clipboard}));}catch{/* in-app clipboard remains available */}
-    styleStatus('Style copied · all layers + post');
+    if(!previewMarks()||loading||seeking||exporting)return;
+    hooks.flush();
+    const copied=selection.kind==='layer'
+      ? {schema:'custom-paint-layer-clipboard/1' as const,layer:selection.name,properties:hooks.layerProperties(selection.name)}
+      : {schema:'custom-paint-style-clipboard/1' as const,preset:hooks.presetFor(profileFor(previewMarks()![index]))};
+    clipboard=structuredClone(copied);
+    try{await navigator.clipboard?.writeText(JSON.stringify(copied));}catch{/* in-app clipboard remains available */}
+    styleStatus(copied.schema==='custom-paint-layer-clipboard/1'?`${copied.layer} layer copied`:'Camera style copied · all layers + post + visibility');
   }
   async function pasteStyle(){
-    if(!previewMarks()||loading||seeking)return;
-    const target=currentMark,targetSession=session;
+    if(!previewMarks()||loading||seeking||exporting)return;
+    const target=currentMark,targetSession=session,targetSelection=selectionVersion,targetSeek=seekVersion;
     let value=clipboard;
-    try{const raw=await navigator.clipboard?.readText();if(raw?.length&&raw.length<5_000_000){const data=JSON.parse(raw);if(data.schema==='custom-paint-style-clipboard/1')value=data.preset;}}catch{/* use the in-app copy when system clipboard is unavailable */}
-    if(!value){styleStatus('Copy a camera style first');return;}
-    if(target!==currentMark||targetSession!==session){styleStatus('Camera changed · paste again on the intended camera');return;}
-    try{hooks.applyPreset(structuredClone(value));styleStatus('Style pasted · saved to this camera');grid.refresh();}catch(error){styleStatus(String(error));}
+    try{const raw=await navigator.clipboard?.readText();if(raw?.length&&raw.length<5_000_000){const data=JSON.parse(raw);if(data.schema==='custom-paint-style-clipboard/1'||data.schema==='custom-paint-layer-clipboard/1')value=data;}}catch{/* use the in-app copy when system clipboard is unavailable */}
+    if(!value){styleStatus('Copy a layer or camera style first');return;}
+    if(target!==currentMark||targetSession!==session||targetSelection!==selectionVersion||targetSeek!==seekVersion||seeking||exporting){styleStatus('Selection changed · paste again on the intended target');return;}
+    try{
+      if(selection.kind==='layer'){
+        if(value.schema!=='custom-paint-layer-clipboard/1'){styleStatus('Clipboard contains a camera style · select a camera point to paste');return;}
+        hooks.applyLayerProperties(selection.name,structuredClone(value.properties));
+        styleStatus(`Layer properties pasted onto ${selection.name} · saved to this camera`);
+      }else{
+        if(value.schema!=='custom-paint-style-clipboard/1'){styleStatus('Clipboard contains layer properties · select a layer to paste');return;}
+        hooks.applyPreset(structuredClone(value.preset));styleStatus('Style pasted · saved to this camera');
+      }
+      grid.refresh();
+    }catch(error){styleStatus(String(error));}
   }
   $('#camera-copy').onclick=()=>void copyStyle();$('#camera-paste').onclick=()=>void pasteStyle();
   $('#view-tabs').addEventListener('click',clearQuickPreview);
@@ -233,6 +269,7 @@ export function installAnimationStudio(
           "Chrome lost the graphics context while painting this frame.",
         );
       index = t.index;
+      syncSelection();
       const mark=previewMarks()?.[index];
       hooks.project?.set('ui/selection',{library:'simple',scene:t.sequence.id,index,...(mark?{markId:mark.source.parameterMark.markId,cameraId:mark.source.parameterMark.cameraId}:{})});
       if(mark){
@@ -264,6 +301,7 @@ export function installAnimationStudio(
   }
   async function seek(next: number) {
     if (!selected || !assets || !active) return false;
+    selectCamera();
     const i = Math.max(
       0,
       Math.min(selected.frames.length - 1, Math.round(next)),
@@ -543,6 +581,8 @@ export function installAnimationStudio(
       return index;
     },
     enter,
+    selectLayer,
+    syncSelection,
     pause,
     play() {
       if (!active) return false;

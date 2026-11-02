@@ -8,6 +8,7 @@ import {studioMarkStorage,parseCameraStyles,findCameraStyle,storeCameraStyle,typ
 import {ProjectSync,type SaveStatus} from './project-sync';
 import {cameraRecords,profileKey,type ProjectSnapshot,type StudioPreferences} from './project-state';
 import {stableStringify} from './camera-marks';
+import {copyLayerProperties,presetWithLayerProperties} from './layer-properties';
 
 import {
   type Shot,
@@ -241,17 +242,20 @@ function drawLayers() {
   $("#layers").innerHTML = shot.layers
     .map(
       (l) =>
-        `<div class="layer ${l.name === activeLayer ? "active" : ""}" data-layer="${escape(l.name)}"><span class="swatch" style="background:${colors[l.name] ?? "#657c91"}"></span>${escape(sequenceId?({Background:'Backdrop',Red:sequenceId==='hug'?'Main · Red + Black':'Main · Red',Black:'Crowd',Shadow:'Crowd shadows'}[l.name]??l.name):l.name)}<span class="small">${l.name === "Background" ? "environment" : l.name === "Shadow" ? "mesh shadow" : "character"}</span><input type="checkbox" data-visible="${escape(l.name)}" aria-label="Paint ${escape(l.name)}" ${engine?.hiddenLayers.has(l.name) ? "" : "checked"}></div>`,
+        `<div class="layer ${l.name === activeLayer ? "active" : ""}" data-layer="${escape(l.name)}"><button class="layer-select" data-select-layer="${escape(l.name)}" aria-label="Select ${escape(l.name)} layer" aria-pressed="false"><span class="swatch" style="background:${colors[l.name] ?? "#657c91"}"></span>${escape(sequenceId?({Background:'Backdrop',Red:sequenceId==='hug'?'Main · Red + Black':'Main · Red',Black:'Crowd',Shadow:'Crowd shadows'}[l.name]??l.name):l.name)}<span class="small">${l.name === "Background" ? "environment" : l.name === "Shadow" ? "mesh shadow" : "character"}</span></button><input type="checkbox" data-visible="${escape(l.name)}" aria-label="Paint ${escape(l.name)}" ${engine?.hiddenLayers.has(l.name) ? "" : "checked"}></div>`,
     )
     .join("");
-  for (const el of document.querySelectorAll<HTMLElement>("[data-layer]"))
-    el.onclick = (e) => {
-      if ((e.target as HTMLElement).matches("input")) return;
-      activeLayer = el.dataset.layer!;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-select-layer]"))
+    el.onclick = () => {
+      activeLayer = el.dataset.selectLayer!;
+      scope='LAYER';$<HTMLSelectElement>('#scope').value=scope;
+      animation?.selectLayer(activeLayer);
       drawLayers();
       drawControls();
       saveStudioPreferences();
+      document.querySelector<HTMLButtonElement>(`[data-select-layer="${CSS.escape(activeLayer)}"]`)?.focus({preventScroll:true});
     };
+  animation?.syncSelection();
   document
     .querySelectorAll<HTMLInputElement>("[data-visible]")
     .forEach(
@@ -570,7 +574,7 @@ async function start() {
       $("#load-message").textContent = message;
     });
     for(const l of shot.layers)engine.setLayerVisible(l.name,!white?.hiddenLayers?.includes(l.name));apply();
-    animation=installAnimationStudio(engine,{profile:s=>{animationProfile(s);queueMicrotask(saveStudioPreferences);},message:()=>{},invalidate:invalidateExport,flush:()=>{window.clearTimeout(editTimer);apply();},layout:()=>{invalidateExport();$('#canvas-wrap').style.aspectRatio=String(engine.aspect);},preset:currentPreset,presetFor,applyPreset,project:projectSync});
+    animation=installAnimationStudio(engine,{profile:s=>{animationProfile(s);queueMicrotask(saveStudioPreferences);},message:()=>{},invalidate:invalidateExport,flush:()=>{window.clearTimeout(editTimer);apply();},layout:()=>{invalidateExport();$('#canvas-wrap').style.aspectRatio=String(engine.aspect);},preset:currentPreset,presetFor,applyPreset,layerProperties:name=>copyLayerProperties(effective(name),controls),applyLayerProperties:(name,value)=>applyPreset(presetWithLayerProperties(currentPreset(),name,value,controls,shot.layers.map(l=>l.name))),project:projectSync});
     $('#load-message').textContent = 'Opening Simple Blender · 00_EDIT…';
     await animation.enter();
     if (!animation.active || animation.selected?.id !== 'simple-edit' || !engine.sequenceActive)
