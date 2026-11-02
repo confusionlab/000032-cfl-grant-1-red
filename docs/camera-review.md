@@ -2,7 +2,8 @@
 
 `/camera-review.html` is a separate approval page using the established paint
 engine and original oil atlas. It does not render a video. Character width,
-length and density are stored independently for each camera segment. The
+length and density are stored by durable camera configuration; repeated
+configurations share a style. The
 **Save camera presets** button downloads the current settings.
 
 Export from an isolated snapshot, including current artist edits when needed.
@@ -58,11 +59,11 @@ No visual approval or full animation render has occurred.
 ## Keeping parameters synced to source keys
 
 Each parameter mark stores its Blender source anchors and a timing-independent
-identity. Moving the source keyframe or camera marker and re-exporting updates
+camera configuration. Moving the source keyframe or camera marker and re-exporting updates
 the mark boundary and end of the previous segment. The renderer holds the mark's
 parameters until the next cut; it does not blend styles through a hard cut.
 
-The browser autosaves edited settings by source anchor, supports loading and
+The browser autosaves edited settings by camera configuration, supports loading and
 saving `custom-paint-camera-presets/2` files, and reports unmatched saved styles.
 For an offline hardware render with those edits, download the preset bank and
 pass it back to the source exporter:
@@ -72,12 +73,22 @@ pass it back to the source exporter:
 # --presets C:\absolute\camera-presets.json
 ```
 
-The exporter matches presets to the new marks by identity/anchor, not by old
-frame numbers or segment order. Scene-order `/1` presets are refused instead of
-silently assigning their parameters to newly inserted shots. Multiple matching
-styles also require review. Renaming source actions/controllers, replacing keyed
-poses, or inserting identical duplicate poses can change an anchor identity and
-require reassignment; no IDs or custom properties are written into the artist's
+The exporter and Studio match camera content before consulting legacy source
+anchors. The configuration includes the scene/camera name, authored held and
+static controller transforms, parent inverses, constraint placement, lens,
+sensor, shift, clipping, DOF and image aspect. Smooth channels, driver-driven
+shake, frame numbers, key indices and action/controller names do not enter the
+identity. Repeated held configurations share a style even at different cuts.
+Numbers match within `max(0.0001, 0.00001 * magnitude)`, including across rounded
+hash boundaries. Camera IDs are labels; tolerant content comparison is the
+authority for restoring a bank.
+
+Changing known camera content creates a separate style, even if its old source
+anchor is unchanged. Recreated/renamed actions and retimed keys can retain styles
+when the camera content is equivalent. Controller hierarchy changes can require
+reassignment. Older banks without configuration data migrate by their original
+anchors; ambiguous or conflicting styles require review. Scene-order `/1`
+presets remain refused. No IDs or properties are written into the artist's
 scene. Save the preset file before switching devices/browsers: local autosaves
 are browser-specific, while the downloaded bank is portable.
 
@@ -86,6 +97,12 @@ session. `--marks-only` refreshes `marks.json` for inspection without exporting
 mesh/lighting caches. A complete export writes new versioned inputs and publishes
 `review.json` atomically when ready. Old inputs and completed still runs remain
 available, so retiming cannot accidentally reuse a different frame's cached EXR.
+
+To upgrade **existing inputs from their exact original immutable snapshot**
+without repainting or re-exporting geometry, pass `--refresh-configurations`.
+This requires the same snapshot path, camera events and ranges, retains a private
+manifest backup, records a SHA-256 snapshot fingerprint, and rejects a changed
+fingerprinted snapshot. New timing or camera edits require a full source export.
 
 ## Hardware capture on Windows
 
@@ -141,8 +158,8 @@ approval and animation temporal coherence remain separate checks.
 
 The main Studio now opens **Simple Blender → 00_EDIT** using Original-demo paint.
 The scene-strip row follows the edit's actual start, end and trim offsets. The
-diamond rail, camera-mark selector and Previous/Next mark buttons select separate
-camera styles, including Constant jumps on the camera, its controllers and lens.
+diamond rail, camera-mark selector and Previous/Next mark buttons select
+camera configurations, including Constant jumps on the camera, its controllers and lens.
 The scene selector also exposes every camera scene, including scenes not used in
 the edit. Source marks share a style between their source-scene and edit views.
 
@@ -175,3 +192,77 @@ pnpm test
 The Blender fixture checks layered action slots, parent and lens jumps, inactive
 cameras, equivalent quaternion keys, source retiming and scaled NLA strips in a
 separate empty process. It never opens or saves an artist file.
+
+## Studio timeline and grid
+
+Use **Timeline / Grid** in the Studio toolbar. Grid shows one browser-painted
+thumbnail for every camera point in the selected edit or source scene. The
+**Columns** input accepts 1–6; one column fits the complete image into the
+available preview area with `object-fit: contain`. Selecting a card updates the
+same paint controls as the timeline. Repeated camera IDs share styles.
+
+**Copy style / Paste style**, or **Ctrl+C / Ctrl+V** on Windows and **Cmd+C /
+Cmd+V** on macOS, copy all layer, scene, project, post and visibility settings.
+Ordinary text/input editing keeps its normal shortcuts. Arrow keys navigate;
+Up/Down move a grid row, Page Up/Down move one camera, and Home/End select the
+first/last point. Rapid requests commit only the latest frame, and a clipboard
+read cannot paste onto a different camera if navigation finishes in the meantime.
+
+The Studio bank remains `custom-paint-studio-marks/1`, with optional camera
+configuration metadata for backward compatibility. **Save preset / Load
+preset** downloads/restores the full bank. The separate approval renderer uses
+the narrower `/2` stroke-only bank. Both match configuration content; these are
+different preset formats. Unmatched styles stay in the bank; conflicting styles
+are reported rather than silently selected. Unreadable existing browser data is
+kept instead of overwritten by startup defaults.
+
+Grid painting is lazy, prioritizes the selected/visible cards, and uses one
+separate paint renderer with the real original atlas and evaluated source inputs.
+Thumbnails use four film samples at 640 px, or 1280 px in one-column view. They
+are previews; the existing 4K export retains its own sample quality. No reference
+PNG or Blender final render supplies thumbnail pixels.
+
+Raster caching uses 32 MiB of memory and up to 96 MiB/192 IndexedDB entries.
+Offscreen image URLs are released. Keys include the versioned source inputs,
+camera/sample data, complete style, visibility, size and quality, so editing a
+style or re-exporting inputs cannot reuse old pixels. Cached thumbnails can
+cover a timeline seek while its live frame loads. Source requests deduplicate;
+the Simple Blender source cache is bounded to 192 MiB and decoded EXR pixels to
+128 MiB. Each frame still owns its GPU textures, preventing reuse of disposed
+textures. Browser storage failures fall back to the current session. Caches and
+autosaves belong to the browser origin; use the downloaded style bank across
+devices. Timing sync still requires a Blender source re-export.
+
+## Hardware end-to-end check
+
+With the real private camera inputs present and Vite running:
+
+```powershell
+node tests/browser/camera-grid.mjs http://127.0.0.1:5173
+```
+
+The runner follows the isolated Windows hardware Chrome setup above. It requires
+the RTX 5090, uses a separate profile, and keeps screenshots/reports under
+ignored `local/camera-review/e2e/`. It tests visible thumbnails and captions,
+one-column fit, actual pixel changes after editing a cached style, button and
+keyboard copy/paste (including post and visibility), rapid seeks, portable bank
+download/upload, reload persistence, disk-cache reuse, lazy scrolling, shared
+source/edit styles, unused source scenes and narrow-screen desktop emulation.
+It disables system-clipboard access in its own browser to exercise the in-app
+fallback without replacing the artist's Windows clipboard.
+
+The browser retime case changes timing/anchor metadata only inside that isolated
+browser; it does not modify artist files or cached source buffers. The separate
+Blender fixture proves equivalent configurations from actual retimed and renamed
+actions, conversion noise, repeated poses, shake, and changed lens/name/constraint
+placement. This verifies snapshot-to-browser linking, not a live Blender sync or
+physical iPhone Safari connectivity.
+
+Verified on the Windows PC on 2026-11-03: `pnpm build`, all 74 Node tests,
+six Python tests, both real-Blender fixture groups, and the hardware browser
+workflow passed. The existing 26-point private export was upgraded in place
+with a retained manifest backup; its mesh/lighting inputs and live Blender file
+were unchanged. Hardware Chrome reported RTX 5090 / Direct3D11, displayed the
+22-point edit plus unused source scenes, and restored previews after reload with
+two disk-cache hits and zero repaint requests at that checkpoint. The final
+private evidence is `local/camera-review/e2e/2026-11-02T15-27-21-740Z/report.json`.

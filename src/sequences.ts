@@ -284,6 +284,11 @@ export function validateLightingHeader(
 export class AnimationAssets {
   private cache = new Map<string, ArrayBuffer>();
   private bytes = 0;
+  private pending=new Map<string,Promise<ArrayBuffer>>();
+  private epoch=0;
+  private decoded=new Map<string,ReturnType<EXRLoader['parse']>>();
+  private decodedBytes=0;
+  readonly stats={reads:0,bufferHits:0,decodes:0,decodedHits:0};
   private read: (path: string) => Promise<ArrayBuffer>;
   readonly budget: number;
   constructor(
@@ -293,7 +298,7 @@ export class AnimationAssets {
     this.read = read;
     this.budget = budget;
   }
-  static fromUrl(root: string) {
+  static fromUrl(root: string,budget=64*1024*1024) {
     return new AnimationAssets(async (path) => {
       const r = await fetch(new URL(assetPath(path), root));
       if (!r.ok || r.headers.get("content-type")?.includes("text/html"))
@@ -301,7 +306,7 @@ export class AnimationAssets {
           `Missing animation asset: ${path}. Restart the Studio server after exporting a new asset folder.`,
         );
       return r.arrayBuffer();
-    });
+    },budget);
   }
   static fromFiles(files: FileList | File[]) {
     const list = Array.from(files),
@@ -332,23 +337,25 @@ export class AnimationAssets {
     assetPath(path);
     const cached = this.cache.get(path);
     if (cached) {
+      this.stats.bufferHits++;
       this.cache.delete(path);
       this.cache.set(path, cached);
       return cached;
     }
-    const data = await this.read(path);
-    if (data.byteLength > 256 * 1024 * 1024)
-      throw new Error("Animation asset exceeds the 256 MiB limit.");
-    if (data.byteLength <= this.budget) {
-      while (this.bytes + data.byteLength > this.budget && this.cache.size) {
-        const key = this.cache.keys().next().value!;
-        this.bytes -= this.cache.get(key)!.byteLength;
-        this.cache.delete(key);
+    const pending=this.pending.get(path);if(pending)return pending;
+    const epoch=this.epoch;
+    const request=(async()=>{
+      this.stats.reads++;
+      const data=await this.read(path);
+      if(data.byteLength>256*1024*1024)throw new Error('Animation asset exceeds the 256 MiB limit.');
+      if(epoch===this.epoch&&data.byteLength<=this.budget){
+        while(this.bytes+data.byteLength>this.budget&&this.cache.size){const key=this.cache.keys().next().value!;this.bytes-=this.cache.get(key)!.byteLength;this.cache.delete(key);}
+        this.cache.set(path,data);this.bytes+=data.byteLength;
       }
-      this.cache.set(path, data);
-      this.bytes += data.byteLength;
-    }
-    return data;
+      return data;
+    })();
+    this.pending.set(path,request);
+    try{return await request;}finally{if(this.pending.get(path)===request)this.pending.delete(path);}
   }
   async frame(shot: Sequence, frame: SequenceFrame) {
     const [
@@ -392,8 +399,19 @@ export class AnimationAssets {
         if (!Number.isFinite(v))
           throw new Error("Non-finite pigment occluder geometry.");
     }
-    const decode = (bytes: ArrayBuffer) => {
-      const parsed = new EXRLoader().setDataType(T.HalfFloatType).parse(bytes);
+    const decode = (bytes: ArrayBuffer,path:string) => {
+      let parsed=this.decoded.get(path);
+      if(parsed){this.stats.decodedHits++;this.decoded.delete(path);this.decoded.set(path,parsed);}
+      else{
+        this.stats.decodes++;
+        parsed=new EXRLoader().setDataType(T.HalfFloatType).parse(bytes);
+        if(!parsed.data)throw new Error('Lighting EXR has no pixel data.');
+        const size=parsed.data.byteLength,budget=128*1024*1024;
+        if(size<=budget){
+          while(this.decodedBytes+size>budget&&this.decoded.size){const key=this.decoded.keys().next().value!;this.decodedBytes-=this.decoded.get(key)!.data!.byteLength;this.decoded.delete(key);}
+          this.decoded.set(path,parsed);this.decodedBytes+=size;
+        }
+      }
       const texture = new T.DataTexture(
         parsed.data,
         parsed.width,
@@ -407,12 +425,12 @@ export class AnimationAssets {
       texture.needsUpdate = true;
       return texture;
     };
-    const lighting = decode(image);
+    const lighting = decode(image,frame.originalLighting??frame.lighting);
     let pigmentLighting: T.DataTexture | null = null;
     let transmissionLighting: T.DataTexture | null = null;
     try {
-      pigmentLighting = pigment ? decode(pigment) : null;
-      transmissionLighting = transmission ? decode(transmission) : null;
+      pigmentLighting = pigment ? decode(pigment,frame.pigmentLighting!) : null;
+      transmissionLighting = transmission ? decode(transmission,frame.transmissionLighting!) : null;
     } catch (e) {
       lighting.dispose();
       pigmentLighting?.dispose();
@@ -429,12 +447,14 @@ export class AnimationAssets {
     };
   }
   clear() {
+    this.epoch++;this.pending.clear();this.decoded.clear();this.decodedBytes=0;
     this.cache.clear();
     this.bytes = 0;
   }
   get byteLength() {
     return this.bytes;
   }
+  get decodedByteLength(){return this.decodedBytes;}
 }
 
 /** A new seek replaces pending work. Stale loads never replace the visible pose. */

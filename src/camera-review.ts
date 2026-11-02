@@ -4,7 +4,7 @@ import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { PaintEngine } from './engine';
 import type { Settings, Shot } from './model';
 import { gpuInfo } from './gpu';
-import { strokeFields, parseMarkPresets, matchMarkPreset, parametersAtFrame, type ParameterMark, type MarkPresetBank } from './camera-marks';
+import { strokeFields, parseMarkPresets, matchMarkPreset, equivalentConfiguration, parametersAtFrame, type ParameterMark, type MarkPresetBank } from './camera-marks';
 
 const hardwareCapture = new URLSearchParams(location.search).get('capture') === 'hardware';
 const captureSink = 'http://127.0.0.1:5177';
@@ -35,10 +35,13 @@ const storageKey = 'custom-paint-camera-presets/2';
 let savedBank: MarkPresetBank = { schema: 'custom-paint-camera-presets/2', marks: [] };
 function currentBank(): MarkPresetBank {
   const bank = structuredClone(savedBank);
+  const seen:ParameterMark[]=[];
   for (const shot of shots) if (shot.parameterMark) {
     const mark = shot.parameterMark;
-    const entry = { markId: mark.markId, anchorIds: [...mark.anchorIds], settings: Object.fromEntries(fields.map(k => [k, Number(shot.settings[k])])) };
-    bank.marks = bank.marks.filter(existing => existing.markId !== mark.markId); bank.marks.push(entry);
+    if(seen.some(m=>equivalentConfiguration(mark.configuration,m.configuration)))continue;
+    seen.push(mark);
+    const entry = { markId: mark.markId, anchorIds: [...mark.anchorIds], cameraId:mark.cameraId,configuration:mark.configuration,settings: Object.fromEntries(fields.map(k => [k, Number(shot.settings[k])])) };
+    bank.marks = bank.marks.filter(existing => existing.markId !== mark.markId&&!equivalentConfiguration(mark.configuration,existing.configuration)); bank.marks.push(entry);
   }
   return parseMarkPresets(bank);
 }
@@ -57,9 +60,10 @@ function controls() {
     const input = document.createElement('input'); input.type = 'number'; input.min = '0.01'; input.step = '.05';
     input.value = String(s.settings[key]); input.style.width = '80px';
     input.onchange = () => {
-      const old = s.settings[key]; s.settings[key] = Number(input.value);
+      const group=shots.filter(other=>other===s||equivalentConfiguration(s.parameterMark?.configuration,other.parameterMark?.configuration));
+      const old=group.map(other=>other.settings[key]);group.forEach(other=>other.settings[key]=Number(input.value));
       try { savedBank = currentBank(); localStorage.setItem(storageKey, JSON.stringify(savedBank)); }
-      catch (error) { s.settings[key] = old; input.value = String(old); status(String(error)); }
+      catch (error) { group.forEach((other,i)=>other.settings[key]=old[i]);input.value=String(s.settings[key]);status(String(error)); }
     };
     label.append(input); $('#controls').append(label);
   }

@@ -10,6 +10,7 @@ import sys
 import os
 import time
 import re
+import hashlib
 from pathlib import Path
 
 import bpy
@@ -19,14 +20,18 @@ p = argparse.ArgumentParser()
 p.add_argument('--source', required=True)
 p.add_argument('--output', required=True)
 p.add_argument('--marks-only', action='store_true')
+p.add_argument('--refresh-configurations', action='store_true', help='Upgrade matching existing inputs with durable identities, without rendering')
 p.add_argument('--presets', help='Saved custom-paint-camera-presets/2 JSON, matched by source anchor')
 a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
 out = Path(a.output).resolve()
 out.mkdir(parents=True, exist_ok=True)
+def source_digest():
+    with Path(a.source).open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
 bpy.ops.wm.open_mainfile(filepath=str(Path(a.source).resolve()), load_ui=False, use_scripts=False)
 sys.path.insert(0, str(Path(__file__).parent))
 from render_context import use_render_branches
-from camera_marks import discover_scene_marks
+from camera_marks import discover_scene_marks, match_configuration_preset
 use_render_branches(bpy)
 
 plans = []
@@ -35,6 +40,31 @@ for scene in bpy.data.scenes:
         bpy.context.window.scene = scene
         marks = discover_scene_marks(scene, bpy.context.evaluated_depsgraph_get())
         plans.append((scene, marks))
+        print('CAMERA_DISCOVERED', scene.name, len(marks), flush=True)
+if a.refresh_configurations:
+    review_path = out / 'review.json'
+    existing = json.loads(review_path.read_text(encoding='utf-8'))
+    if Path(existing['source']).resolve() != Path(a.source).resolve():
+        raise ValueError('Identity refresh requires the exact original exported snapshot, not a newer scene.')
+    source_hash=source_digest()
+    if existing.get('sourceSha256') and existing['sourceSha256'] != source_hash:
+        raise ValueError('The snapshot changed; a full source export is required.')
+    by_id = {(scene.name, mark['markId']): mark for scene, marks in plans for mark in marks}
+    if len(by_id) != len(existing['shots']):
+        raise ValueError('Camera cuts changed; a full input export is required.')
+    for shot in existing['shots']:
+        mark = by_id.get((shot['scene'], shot['parameterMark']['markId']))
+        if not mark or mark['frameRange'] != shot['frameRange'] or mark['camera'] != shot['cameraName']:
+            raise ValueError('Camera cuts changed; a full input export is required.')
+        shot['parameterMark'] = mark
+    existing['sourceSha256']=source_hash
+    backup = out / ('review-before-configurations-' + time.strftime('%Y%m%d-%H%M%S') + '.json')
+    backup.write_bytes(review_path.read_bytes())
+    temporary = out / 'review.json.tmp'
+    temporary.write_text(json.dumps(existing, indent=2), encoding='utf-8')
+    temporary.replace(review_path)
+    print('CAMERA_CONFIGURATIONS_REFRESHED', len(by_id), flush=True)
+    sys.exit(0)
 mark_manifest = {'schema': 'custom-paint-camera-marks/1', 'source': a.source,
                  'scenes': [{'scene': scene.name, 'marks': marks} for scene, marks in plans]}
 (out / 'marks.json').write_text(json.dumps(mark_manifest, indent=2), encoding='utf-8')
@@ -79,6 +109,7 @@ def flat(matrix):
     return [float(v) for row in matrix.transposed() for v in row]
 
 manifest = {'schema': 'custom-paint-camera-review/1', 'source': str(Path(a.source).resolve()),
+            'sourceSha256': source_digest(),
             'paintSource': 'Evaluated original meshes and unpainted lighting; Three.js paints every output pixel.',
             'shots': [], 'edit': []}
 edit = bpy.data.scenes.get('00_EDIT')
@@ -175,13 +206,9 @@ for scene, marks in plans:
         settings = {'Min Stroke Width': .55 * scale, 'Max Stroke Width': 2.6 * scale,
                     'Min Stroke Length': .35 * scale, 'Max Stroke Length': 1.5 * scale,
                     'Render Density': 9 if height > .8 else 11}
-        matches = [entry for entry in presets if entry.get('markId') == mark['markId']]
-        if not matches:
-            matches = [entry for entry in presets if set(entry.get('anchorIds', [])) & set(mark['anchorIds'])]
-        if len(matches) > 1:
-            raise ValueError(f'Ambiguous saved styles for {mark["markId"]}; review the split marks.')
-        if matches:
-            override = matches[0]['settings']
+        match = match_configuration_preset(mark, presets)
+        if match:
+            override = match['settings']
             if set(override) != set(settings) or any(type(v) not in (int, float) or not np.isfinite(v) or not 0 < v <= (20 if k == 'Render Density' else 100) for k, v in override.items()):
                 raise ValueError('Invalid camera stroke settings.')
             if override['Min Stroke Width'] > override['Max Stroke Width'] or override['Min Stroke Length'] > override['Max Stroke Length']:

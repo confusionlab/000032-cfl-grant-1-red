@@ -131,6 +131,7 @@ export interface Preset {
   scene: Settings;
   layers: Record<string, Settings>;
   post?: Shot["post"];
+  hiddenLayers?:string[];
 }
 export function parsePreset(
   value: unknown,
@@ -142,6 +143,7 @@ export function parsePreset(
   const p = value as Preset;
   if (p.schema !== "custom-paint-preset/1")
     throw new TypeError("Not a Custom Paint preset");
+  if(p.hiddenLayers!==undefined&&(!Array.isArray(p.hiddenLayers)||p.hiddenLayers.length>layerNames.length||p.hiddenLayers.some(n=>!layerNames.includes(n))))throw new TypeError('Invalid hidden paint layers');
   const settings = (s: unknown) => {
     if (!s || typeof s !== "object" || Array.isArray(s))
       throw new TypeError("Preset settings must be objects");

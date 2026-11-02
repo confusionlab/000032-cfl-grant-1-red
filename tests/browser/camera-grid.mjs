@@ -1,0 +1,479 @@
+/** Hardware E2E using the documented isolated Chrome workflow. No artist files
+ * or normal browser profile are changed. Requires the real private source cache.
+ * Run: node tests/browser/camera-grid.mjs [http://127.0.0.1:5173]
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+const url = process.argv[2] ?? "http://127.0.0.1:5173";
+const chrome =
+  process.env.CAMERA_TEST_CHROME ??
+  "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const directory = path.resolve(
+  "local/camera-review/e2e",
+  new Date().toISOString().replace(/[:.]/g, "-"),
+);
+await fs.mkdir(directory, { recursive: true });
+const profile = path.join(directory, "chrome");
+const log = await fs.open(path.join(directory, "chrome.log"), "a");
+const child = spawn(
+  chrome,
+  [
+    "--headless=new",
+    "--use-angle=d3d11",
+    "--force-high-performance-gpu",
+    "--disable-software-rasterizer",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-timer-throttling",
+    "--remote-debugging-port=0",
+    "--remote-debugging-address=127.0.0.1",
+    `--user-data-dir=${profile}`,
+    "about:blank",
+  ],
+  { windowsHide: true, stdio: ["ignore", log.fd, log.fd] },
+);
+const report = { url, directory, checks: [], errors: [] };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let websocket,
+  nextId = 1;
+const pending = new Map();
+const browserErrors = [];
+async function until(get, description, timeout = 120000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const value = await get();
+    if (value) return value;
+    await sleep(250);
+  }
+  throw new Error("Timed out: " + description);
+}
+function cdp(method, params = {}) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error("CDP timeout: " + method));
+    }, 45000);
+    pending.set(id, {
+      resolve: (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      reject: (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    });
+    websocket.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evaluate(expression) {
+  const result = await cdp("Runtime.evaluate", {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (result.exceptionDetails)
+    throw new Error(JSON.stringify(result.exceptionDetails));
+  return result.result.value;
+}
+const ready = () =>
+  until(
+    () =>
+      evaluate(
+        '!!window.customPaint && document.querySelector("#camera-layout").getAttribute("aria-busy")!=="true"',
+      ),
+    "Studio ready",
+  );
+const click = (selector) =>
+  evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+async function key(key, code, modifiers = 0) {
+  await evaluate("document.activeElement?.blur()");
+  await cdp("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key,
+    code,
+    modifiers,
+  });
+  await cdp("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key,
+    code,
+    modifiers: 0,
+  });
+}
+async function screenshot(name) {
+  const result = await cdp("Page.captureScreenshot", { format: "png" });
+  await fs.writeFile(
+    path.join(directory, name + ".png"),
+    Buffer.from(result.data, "base64"),
+  );
+}
+function check(name, details) {
+  report.checks.push({ name, details });
+  console.log("PASS", name, JSON.stringify(details ?? ""));
+}
+async function waitIndex(index) {
+  await until(
+    () =>
+      evaluate(
+        `window.customPaint?.animation.index===${index}&&document.querySelector('#camera-layout').getAttribute('aria-busy')==='false'`,
+      ),
+    "camera " + index,
+  );
+}
+async function waitCard(index, width) {
+  await until(
+    () =>
+      evaluate(
+        `(()=>{const c=document.querySelectorAll('.camera-card')[${index}];return c?.dataset.state==='ready'&&c.querySelector('img').naturalWidth===${width};})()`,
+      ),
+    "paint thumbnail " + index,
+  );
+}
+try {
+  const port = await until(async () => {
+    try {
+      return Number(
+        (
+          await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8")
+        ).split("\n")[0],
+      );
+    } catch {
+      return null;
+    }
+  }, "Chrome debugger");
+  const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  websocket = new WebSocket(
+    tabs.find((t) => t.type === "page").webSocketDebuggerUrl,
+  );
+  await new Promise((resolve, reject) => {
+    websocket.addEventListener("open", resolve, { once: true });
+    websocket.addEventListener("error", reject, { once: true });
+  });
+  websocket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id) {
+      const request = pending.get(message.id);
+      if (!request) return;
+      pending.delete(message.id);
+      if (message.error)
+        request.reject(new Error(JSON.stringify(message.error)));
+      else request.resolve(message.result);
+    } else if (message.method === "Runtime.exceptionThrown")
+      browserErrors.push(message.params.exceptionDetails);
+    else if (
+      message.method === "Runtime.consoleAPICalled" &&
+      message.params.type === "error"
+    )
+      browserErrors.push(
+        message.params.args.map((a) => a.value ?? a.description),
+      );
+  });
+  await cdp("Runtime.enable");
+  await cdp("Page.enable");
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await cdp("Page.setDownloadBehavior", {
+    behavior: "allow",
+    downloadPath: directory,
+  });
+  // Exercise the supported clipboard-permission fallback; never replace the
+  // artist's Windows system clipboard during an automated test.
+  await cdp("Page.addScriptToEvaluateOnNewDocument", {
+    source:
+      'Object.defineProperty(navigator,"clipboard",{value:undefined,configurable:true});',
+  });
+  await cdp("Page.navigate", { url });
+  await ready();
+  const graphics = await evaluate("customPaint.engine.graphicsInfo()");
+  assert.match(graphics, /RTX 5090/i);
+  assert.doesNotMatch(graphics, /SwiftShader|software|llvmpipe/i);
+  report.graphics = graphics;
+  const count = await evaluate(
+    'document.querySelectorAll(".camera-card").length',
+  );
+  assert.ok(count >= 20);
+  const initial = await evaluate(
+    'JSON.parse(localStorage.getItem("custom-paint-studio-marks/1"))',
+  );
+  assert.ok(
+    Object.values(initial).every(
+      (e) => e.mark.configuration && e.mark.cameraId,
+    ),
+  );
+  check("hardware + source identities", { graphics, count });
+  await click("#camera-grid-view");
+  await waitCard(0, 640);
+  await waitCard(1, 640);
+  assert.ok(
+    await evaluate(
+      'document.querySelector(".camera-card-media").clientHeight>=80',
+    ),
+    "Thumbnails must occupy visible space, not just have decoded pixels",
+  );
+  assert.ok(
+    await evaluate(
+      '(()=>{const c=document.querySelector(".camera-card");return c.querySelector(".camera-card-caption").getBoundingClientRect().bottom<=c.getBoundingClientRect().bottom;})()',
+    ),
+    "The complete image and caption must fit inside the card",
+  );
+  await screenshot("grid-3-columns");
+  check("paint grid thumbnails", {
+    count,
+    cache: await evaluate("customPaint.animation.gridCacheStats"),
+  });
+  await evaluate(
+    'document.querySelector("#camera-columns").value="1";document.querySelector("#camera-columns").dispatchEvent(new Event("change"));',
+  );
+  await waitCard(0, 1280);
+  const fit = await evaluate(
+    `(()=>{const c=document.querySelector('.camera-card'),img=c.querySelector('img'),media=c.querySelector('.camera-card-media'),grid=document.querySelector('#camera-grid');return {fit:getComputedStyle(img).objectFit,cardHeight:c.clientHeight,gridHeight:grid.clientHeight,mediaHeight:media.clientHeight,width:img.naturalWidth,height:img.naturalHeight,columns:getComputedStyle(grid).gridTemplateColumns};})()`,
+  );
+  assert.equal(fit.fit, "contain");
+  assert.ok(fit.cardHeight <= fit.gridHeight);
+  assert.equal(fit.width, 1280);
+  await screenshot("grid-1-column-fit");
+  check("one-column viewport fit", fit);
+  const beforeStyle = await evaluate(
+    'document.querySelector(".camera-card img").src',
+  );
+  const imageHash = () =>
+    evaluate(
+      `(async()=>{const src=document.querySelector('.camera-card img').src;const bytes=await(await fetch(src)).arrayBuffer();return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');})()`,
+    );
+  const originalPixels = await imageHash();
+  await evaluate(
+    `customPaint.set('Red','Seed',27);document.querySelector('input[data-visible="Black"]').click();document.querySelector('#scope').value='POST';document.querySelector('#scope').dispatchEvent(new Event('change'));const n=document.querySelector('[data-post="noise"]');n.value='0.012';n.dispatchEvent(new Event('input'));`,
+  );
+  await sleep(150);
+  await until(
+    () =>
+      evaluate(
+        `document.querySelector('.camera-card').dataset.state==='ready'&&document.querySelector('.camera-card img').src!==${JSON.stringify(beforeStyle)}`,
+      ),
+    "style-invalidated raster",
+  );
+  assert.notEqual(await imageHash(), originalPixels);
+  check("edited style invalidates cached paint pixels");
+  const source = await evaluate(
+    `Object.values(JSON.parse(localStorage.getItem('custom-paint-studio-marks/1'))).find(e=>e.preset.layers.Red.Seed===27).preset`,
+  );
+  assert.ok(source.hiddenLayers.includes("Black"));
+  assert.equal(source.post.noise, 0.012);
+  await click("#camera-copy");
+  await until(
+    () =>
+      evaluate(
+        'document.querySelector("#camera-style-status").textContent.includes("copied")',
+      ),
+    "copy button",
+  );
+  await key("ArrowRight", "ArrowRight");
+  await waitIndex(1);
+  await click("#camera-paste");
+  await until(
+    () => evaluate('customPaint.effective("Red").Seed===27'),
+    "paste button",
+  );
+  assert.equal(await evaluate("customPaint.shot.post.noise"), 0.012);
+  assert.equal(
+    await evaluate('customPaint.engine.hiddenLayers.has("Black")'),
+    true,
+  );
+  check("button copy/paste all layers, post, visibility");
+  await evaluate('customPaint.set("Red","Seed",48)');
+  await sleep(150);
+  await key("c", "KeyC", 2);
+  await key("ArrowRight", "ArrowRight");
+  await waitIndex(2);
+  await key("v", "KeyV", 2);
+  await until(
+    () => evaluate('customPaint.effective("Red").Seed===48'),
+    "keyboard paste",
+  );
+  check("Ctrl+C/Ctrl+V + arrow navigation");
+  await waitCard(2, 1280);
+  await evaluate(
+    `for(let i=0;i<3;i++)document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));`,
+  );
+  await waitIndex(5);
+  await evaluate(
+    `document.querySelector('#parameter-mark').value='2';document.querySelector('#parameter-mark').dispatchEvent(new Event('change'));`,
+  );
+  await waitIndex(2);
+  assert.equal(await evaluate('customPaint.effective("Red").Seed'), 48);
+  check("rapid seeks commit only the requested camera and preserve styles");
+  const cached = await evaluate("customPaint.animation.gridCacheStats.renders");
+  await click("#camera-timeline");
+  await click("#camera-grid-view");
+  await waitCard(2, 1280);
+  assert.equal(
+    await evaluate("customPaint.animation.gridCacheStats.renders"),
+    cached,
+  );
+  check("warm layout switch avoids rerender", { renders: cached });
+  await click("#save-settings");
+  const bankFile = path.join(directory, "simple-blender-camera-styles.json");
+  await until(async () => {
+    try {
+      return JSON.parse(await fs.readFile(bankFile, "utf8"));
+    } catch {
+      return null;
+    }
+  }, "portable camera bank");
+  const documentNode = await cdp("DOM.getDocument");
+  const input = await cdp("DOM.querySelector", {
+    nodeId: documentNode.root.nodeId,
+    selector: "#preset-file",
+  });
+  await cdp("DOM.setFileInputFiles", {
+    nodeId: input.nodeId,
+    files: [bankFile],
+  });
+  await until(
+    () =>
+      evaluate(
+        'document.querySelector(".toast")?.textContent.includes("bank loaded")',
+      ),
+    "load portable bank",
+  );
+  assert.equal(await evaluate('customPaint.effective("Red").Seed'), 48);
+  check("download/upload style bank");
+  await cdp("Page.reload");
+  await ready();
+  await waitCard(0, 1280);
+  assert.equal(await evaluate('customPaint.effective("Red").Seed'), 27);
+  const persisted = await evaluate("customPaint.animation.gridCacheStats");
+  assert.ok(persisted.diskHits > 0);
+  check("reload restores style and persistent paint cache", persisted);
+  // Simulate the re-export boundary only inside this isolated browser. Source
+  // assets and the actual artist export remain byte-for-byte untouched. Blender
+  // integration separately proves that real retimes produce equivalent configs.
+  const review = JSON.parse(
+    await fs.readFile("public/camera-review/review.json", "utf8"),
+  );
+  for (const clip of review.edit) {
+    clip.start += 13;
+    clip.endExclusive += 13;
+    clip.frameStart += 13;
+  }
+  for (const shot of review.shots) {
+    shot.parameterMark.markId =
+      "mark-" +
+      createHash("sha256")
+        .update("recreated:" + shot.parameterMark.markId)
+        .digest("hex")
+        .slice(0, 20);
+    shot.parameterMark.anchorIds = [
+      createHash("sha256")
+        .update(shot.parameterMark.markId)
+        .digest("hex")
+        .slice(0, 20),
+    ];
+  }
+  const override = `(()=>{const original=window.fetch;const review=${JSON.stringify(review)};window.fetch=(input,init)=>String(input).endsWith('/camera-review/review.json')?Promise.resolve(new Response(JSON.stringify(review),{headers:{'content-type':'application/json'}})):original(input,init);})();`;
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: override });
+  await cdp("Page.reload");
+  await ready();
+  assert.equal(await evaluate('customPaint.effective("Red").Seed'), 27);
+  assert.ok(
+    (
+      await evaluate('document.querySelector("#mark-info").textContent')
+    ).includes("65"),
+  );
+  await click("#mark-next");
+  await waitIndex(1);
+  assert.equal(await evaluate('customPaint.effective("Red").Seed'), 48);
+  check("retimed edit and recreated anchors retain content-linked styles");
+  await screenshot("grid-persisted-style");
+  await evaluate(
+    'document.querySelector("#camera-columns").value="3";document.querySelector("#camera-columns").dispatchEvent(new Event("change"));',
+  );
+  await evaluate(
+    'document.querySelector("#camera-grid").scrollTop=document.querySelector("#camera-grid").scrollHeight',
+  );
+  await waitCard(count - 1, 640);
+  await until(()=>evaluate(`(()=>{const root=document.querySelector('#camera-grid').getBoundingClientRect();return [...document.querySelectorAll('.camera-card')].every(c=>{const box=c.getBoundingClientRect();return !(box.bottom<root.top-160||box.top>root.bottom+160)||!c.querySelector('img').hasAttribute('src');});})()`),'offscreen raster release');
+  check(
+    "lazy bottom-of-grid paint",
+    await evaluate("customPaint.animation.gridCacheStats"),
+  );
+  await evaluate(
+    `document.querySelector('#demo-scene').value='SH010_Opening';document.querySelector('#demo-scene').dispatchEvent(new Event('change'));`,
+  );
+  await waitIndex(0);
+  await click("#mark-next");
+  await waitIndex(1);
+  assert.equal(await evaluate('customPaint.effective("Red").Seed'), 48);
+  check("source scene and edit share the camera style");
+  await evaluate(
+    `document.querySelector('#demo-scene').value='SH040_Dance';document.querySelector('#demo-scene').dispatchEvent(new Event('change'));`,
+  );
+  await waitIndex(0);
+  assert.equal(
+    await evaluate('document.querySelectorAll(".camera-card").length'),
+    4,
+  );
+  await waitCard(0, 640);
+  check("grid includes scenes outside the edit");
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  await evaluate(
+    `document.querySelector('#camera-columns').value='1';document.querySelector('#camera-columns').dispatchEvent(new Event('change'));`,
+  );
+  await waitCard(0, 1280);
+  const phone = await evaluate(
+    `({grid:document.querySelector('#camera-grid').clientHeight,card:document.querySelector('.camera-card').clientHeight,fit:getComputedStyle(document.querySelector('.camera-card img')).objectFit})`,
+  );
+  assert.equal(phone.fit, "contain");
+  assert.ok(phone.card <= phone.grid);
+  await screenshot("mobile-1-column-fit");
+  check("narrow viewport fit (desktop emulation)", phone);
+  report.assetCache = await evaluate("customPaint.animation.assetCacheStats");
+  await evaluate(`document.querySelector('#input-mode').value='plate';document.querySelector('#input-mode').dispatchEvent(new Event('change'));`);
+  assert.equal(await evaluate('customPaint.animation.active'),false);
+  assert.equal(await evaluate('customPaint.engine.suspendPreview'),false);
+  assert.equal(await evaluate('document.querySelector(".sidebar").hasAttribute("inert")'),false);
+  assert.equal(await evaluate('document.querySelector("#camera-fast-preview").classList.contains("hidden")'),true);
+  check('leaving the grid restores the ordinary Studio controls and renderer');
+  assert.equal(browserErrors.length, 0, JSON.stringify(browserErrors));
+  check("no browser errors");
+  report.passed = true;
+} catch (error) {
+  report.passed = false;
+  report.errors.push(String(error));
+  report.browserErrors = browserErrors;
+  try {
+    report.page = await evaluate(
+      '({note:document.querySelector("#stage-note")?.textContent,status:document.querySelector("#camera-style-status")?.textContent,errors:[...document.querySelectorAll(".camera-card[data-state=error]")].map(c=>c.title),loading:document.querySelector("#loading")?.textContent})',
+    );
+    await screenshot("failure");
+  } catch {}
+  throw error;
+} finally {
+  await fs.writeFile(
+    path.join(directory, "report.json"),
+    JSON.stringify(report, null, 2),
+  );
+  if (websocket?.readyState === WebSocket.OPEN) {
+    try {
+      await cdp("Browser.close");
+    } catch {}
+    websocket.close();
+  }
+  if (child.exitCode === null) child.kill();
+  await log.close();
+  console.log("E2E_REPORT", path.join(directory, "report.json"));
+}

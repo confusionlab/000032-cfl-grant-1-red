@@ -132,6 +132,130 @@ def camera_owners(camera):
     return owners
 
 
+def equivalent_configuration(a, b):
+    """Compare content rather than a rounded hash (including bin boundaries)."""
+    if not a or not b or any(a.get(k) != b.get(k) for k in ('schema', 'scene', 'cameraName')):
+        return False
+    left, right = a.get('fields', {}), b.get('fields', {})
+    if left.keys() != right.keys():
+        return False
+    return all(math.isclose(value, right[key], rel_tol=1e-5, abs_tol=1e-4)
+               if type(value) in (int, float) and type(right[key]) in (int, float)
+               else type(value) is type(right[key]) and value == right[key] for key, value in left.items())
+
+
+def match_configuration_preset(mark, presets):
+    config = mark.get('configuration')
+    matches = [p for p in presets if equivalent_configuration(config, p.get('configuration'))] if config else []
+    if not matches:
+        # Old banks can migrate by their original source anchor. A known changed
+        # configuration must never inherit a previous pose's style via its key.
+        candidates = [p for p in presets if not config or not p.get('configuration')]
+        matches = [p for p in candidates if p.get('markId') == mark['markId']]
+        if not matches:
+            matches = [p for p in candidates if set(p.get('anchorIds', [])) & set(mark['anchorIds'])]
+    if len(matches) > 1 and (not config or any(not p.get('configuration') or p['settings'] != matches[0]['settings'] for p in matches)):
+        raise ValueError('Conflicting saved styles for the same camera configuration.')
+    return matches[0] if matches else None
+
+
+def camera_configuration(scene, camera, frame):
+    """Authored static/held state, excluding time, smooth movement and shake.
+
+    Use local controller state, not an evaluated world matrix at the sample
+    time: the latter changes whenever a moving camera's cut is retimed.
+    Controller/action names and key indices are deliberately absent.
+    """
+    from mathutils import Euler, Quaternion, Vector, Matrix
+    fields = {'aspect': scene.render.resolution_x * scene.render.pixel_aspect_x /
+              (scene.render.resolution_y * scene.render.pixel_aspect_y)}
+    for index, owner in enumerate(camera_owners(camera)):
+        channels = defaultdict(list)
+        for _, curve, mapped in animated_curves(owner):
+            if curve.mute or not curve.keyframe_points:
+                continue
+            points = [{'frame': float(k.co.x), 'value': float(k.co.y), 'interpolation': k.interpolation}
+                      for k in curve.keyframe_points]
+            steps = constant_steps(points)
+            if steps or all(math.isclose(p['value'], points[0]['value'], abs_tol=1e-7) for p in points):
+                events = [(f, step['value']) for step in steps for f, _ in mapped(step['frame'])]
+                preceding = sorted((f, v) for f, v in events if f <= frame)
+                value = preceding[-1][1] if preceding else points[0]['value']
+            else:
+                value = None  # continuous motion is not a new configuration
+            channels[(curve.data_path, curve.array_index)].append(value)
+        drivers = {d.data_path for d in owner.animation_data.drivers} if owner.animation_data else set()
+        prefix = str(index) + ':'
+
+        def value(path, axis=0, default=None):
+            if path in drivers:
+                fields[prefix + 'motion:' + path + ':' + str(axis)] = True
+                return default
+            values = channels.get((path, axis))
+            if values:
+                if None in values:
+                    fields[prefix + 'motion:' + path + ':' + str(axis)] = True
+                    return default
+                if len(values) > 1:
+                    raise ValueError('Layered held camera channels need baking: ' + owner.name + '/' + path)
+                return values[0]
+            raw = owner.path_resolve(path)
+            return raw[axis] if hasattr(raw, '__len__') and not isinstance(raw, str) else raw
+
+        if hasattr(owner, 'location'):
+            location = Vector([value('location', i, 0.0) + value('delta_location', i, 0.0) for i in range(3)])
+            scale = Vector([value('scale', i, 1.0) * value('delta_scale', i, 1.0) for i in range(3)])
+            if owner.rotation_mode == 'QUATERNION':
+                rotation = Quaternion([value('rotation_quaternion', i, 1.0 if i == 0 else 0.0) for i in range(4)])
+            elif owner.rotation_mode == 'AXIS_ANGLE':
+                aa = [value('rotation_axis_angle', i, 1.0 if i == 2 else 0.0) for i in range(4)]
+                rotation = Quaternion(Vector(aa[1:]), aa[0])
+            else:
+                rotation = Euler([value('rotation_euler', i, 0.0) for i in range(3)], owner.rotation_mode).to_quaternion()
+            delta = (Quaternion([value('delta_rotation_quaternion', i, 1.0 if i == 0 else 0.0) for i in range(4)])
+                     if owner.rotation_mode == 'QUATERNION' else
+                     Euler([value('delta_rotation_euler', i, 0.0) for i in range(3)]).to_quaternion())
+            rotation.normalize()
+            matrix = owner.matrix_parent_inverse @ Matrix.LocRotScale(location, rotation @ delta, scale)
+            for i, v in enumerate(v for row in matrix for v in row):
+                fields[prefix + 'transform:' + str(i)] = float(v)
+            for ci, constraint in enumerate(owner.constraints):
+                if constraint.mute:
+                    continue
+                for prop in ('type', 'influence', 'owner_space', 'target_space', 'track_axis', 'up_axis', 'forward_axis',
+                             'use_curve_follow', 'use_fixed_location', 'use_offset', 'mix_mode', 'subtarget', 'head_tail',
+                             'distance', 'offset', 'offset_factor'):
+                    if hasattr(constraint, prop):
+                        fields[prefix + 'constraint:' + str(ci) + ':' + prop] = value(constraint.path_from_id(prop), default=0.0)
+                if hasattr(constraint, 'inverse_matrix'):
+                    for i, v in enumerate(v for row in constraint.inverse_matrix for v in row):
+                        fields[prefix + 'constraint:' + str(ci) + ':inverse:' + str(i)] = float(v)
+        if owner == camera.data:
+            for prop in ('type', 'lens', 'ortho_scale', 'sensor_fit', 'sensor_width', 'sensor_height',
+                         'shift_x', 'shift_y', 'clip_start', 'clip_end', 'dof.use_dof',
+                         'dof.focus_distance', 'dof.aperture_fstop', 'dof.aperture_blades',
+                         'dof.aperture_rotation', 'dof.aperture_ratio'):
+                fields[prefix + prop] = value(prop, default=0.0)
+        # Held custom properties and constraint/controller channels also affect
+        # driven camera configurations. Smooth bone/target animation is ignored.
+        for (path, axis), values in channels.items():
+            if not path.startswith(('location', 'rotation_', 'scale', 'delta_')) and None not in values:
+                fields[prefix + path + ':' + str(axis)] = value(path, axis, 0.0)
+    return {'schema': 'camera-configuration/1', 'scene': scene.name, 'cameraName': camera.name, 'fields': fields}
+
+
+def identify_configurations(scene, marks):
+    known = []
+    for mark in marks:
+        config = camera_configuration(scene, scene.objects[mark['camera']], mark['frame'])
+        previous = next((m for m in known if equivalent_configuration(config, m['configuration'])), None)
+        rounded = {**config, 'fields': {k: round(v, 4) if type(v) is float else v for k, v in config['fields'].items()}}
+        mark['cameraId'] = previous['cameraId'] if previous else 'camera-' + token(rounded)
+        mark['configuration'] = config
+        known.append(mark)
+    return marks
+
+
 def _discover_scene_marks(scene, depsgraph):
     """Must run in an isolated Blender process: evaluates subframes, never saves."""
     import numpy as np
@@ -179,7 +303,7 @@ def _discover_scene_marks(scene, depsgraph):
             # Reject no-op keys, overridden controllers and equivalent rotations.
             if np.max(np.abs(after - before)) > max(1e-5, 10 * np.max(np.abs(before - preceding))):
                 jumps.extend(anchors)
-    return build_segments(scene.name, scene.frame_start, scene.frame_end, initial, markers, jumps)
+    return identify_configurations(scene, build_segments(scene.name, scene.frame_start, scene.frame_end, initial, markers, jumps))
 
 
 def discover_scene_marks(scene, depsgraph):

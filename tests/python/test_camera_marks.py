@@ -2,10 +2,23 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from camera_marks import build_segments, constant_steps
+from camera_marks import build_segments, constant_steps, equivalent_configuration, match_configuration_preset
 
 
 class CameraMarks(unittest.TestCase):
+    def test_configuration_tolerance_and_changed_content(self):
+        config={'schema':'camera-configuration/1','scene':'Shot','cameraName':'Main','fields':{'lens':50.000049,'x':1.0}}
+        noisy={**config,'fields':{'lens':50.000051,'x':1.00003}}
+        self.assertTrue(equivalent_configuration(config,noisy))
+        self.assertFalse(equivalent_configuration(config,{**noisy,'cameraName':'Other'}))
+        self.assertFalse(equivalent_configuration(config,{**noisy,'fields':{'lens':51,'x':1.0}}))
+        mark={'markId':'new','anchorIds':['new-anchor'],'configuration':noisy}
+        preset={'markId':'old','anchorIds':['old-anchor'],'configuration':config,'settings':{'width':2}}
+        self.assertEqual(match_configuration_preset(mark,[preset]),preset)
+        self.assertIsNone(match_configuration_preset({**mark,'markId':'old','configuration':{**config,'cameraName':'Other'}},[preset]))
+        with self.assertRaises(ValueError):
+            match_configuration_preset(mark,[preset,{**preset,'settings':{'width':3}}])
+
     def test_cut_is_at_right_key_of_constant_interval(self):
         points = [{'frame': 1, 'value': 0, 'interpolation': 'CONSTANT'},
                   {'frame': 20, 'value': 4, 'interpolation': 'BEZIER'},

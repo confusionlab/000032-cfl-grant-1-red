@@ -1,5 +1,5 @@
 import {parseSequenceManifest, type Sequence, type SequenceFrame, type SequenceManifest} from './sequences.ts';
-import type {ParameterMark} from './camera-marks';
+import {validateConfiguration,type ParameterMark} from './camera-marks.ts';
 import type {Settings} from './model';
 
 export interface EditClip {
@@ -28,6 +28,7 @@ export function buildEditPreview(review:ReviewManifest, profile:Sequence):EditPr
     throw new Error('Re-export Simple Blender with edit timing before opening the editor.');
   const clips=review.edit.filter(c=>!c.mute).sort((a,b)=>a.start-b.start);
   for(const s of review.shots){
+    if(s.parameterMark)validateConfiguration(s.parameterMark);
     if(!s.parameterMark||!/^mark-[a-f0-9]{20}$/.test(s.parameterMark.markId)||!Array.isArray(s.parameterMark.anchorIds)||
       s.frameRange.length!==2||!s.frameRange.every(Number.isInteger)||s.frameRange[0]>s.frameRange[1]||s.frame<s.frameRange[0]||s.frame>s.frameRange[1])
       throw new Error('Invalid source camera mark or still frame.');
