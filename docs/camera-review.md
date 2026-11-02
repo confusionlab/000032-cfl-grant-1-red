@@ -238,10 +238,20 @@ PC is unavailable. Timing sync still requires a Blender source re-export.
 
 ## Hardware end-to-end check
 
-With the real private camera inputs present and Vite running:
+The main Studio opens only Simple Blender's full `00_EDIT`. Demo libraries,
+individual source scenes, animation/glTF import and Compare are no longer Studio
+options. Paint/Source and Timeline/Grid remain. Preview resolution defaults to
+4K (4096 px wide), including a one-time upgrade of the old 1920 px default;
+subsequent resolution choices are saved with the project.
+
+With the real private camera inputs present, start an isolated test store:
 
 ```powershell
-node tests/browser/camera-grid.mjs http://127.0.0.1:5173
+$env:CUSTOM_PAINT_DATA_DIR = Join-Path $PWD ('local/ui-test-' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+$env:CUSTOM_PAINT_TEST_STORE = '1'
+pnpm exec vite --host 127.0.0.1 --port 5187 --strictPort
+# In a second terminal:
+node tests/browser/camera-grid.mjs http://127.0.0.1:5187
 ```
 
 The runner follows the isolated Windows hardware Chrome setup above. It requires
@@ -249,8 +259,8 @@ the RTX 5090, uses a separate profile, and keeps screenshots/reports under
 ignored `local/camera-review/e2e/`. It tests visible thumbnails and captions,
 one-column fit, actual pixel changes after editing a cached style, button and
 keyboard copy/paste (including post and visibility), rapid seeks, portable bank
-download/upload, reload persistence, disk-cache reuse, lazy scrolling, shared
-source/edit styles, unused source scenes and narrow-screen desktop emulation.
+download/upload, reload persistence, disk-cache reuse, lazy scrolling, the fixed
+full-edit input, 4K default, durable resolution choices and narrow-screen desktop emulation.
 It disables system-clipboard access in its own browser to exercise the in-app
 fallback without replacing the artist's Windows clipboard.
 

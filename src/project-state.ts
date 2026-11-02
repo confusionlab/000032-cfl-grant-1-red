@@ -28,6 +28,7 @@ export interface StudioPreferences {
   density: "render" | "viewport";
   view: "paint" | "source" | "compare";
   input?:'plate'|'gltf'|'sequence';
+  resolutionDefault?:'4k/1';
 }
 export interface CameraSelection {
   library: string;
@@ -97,6 +98,7 @@ export function validateProjectValue(
       density: p.density,
       view: p.view,
       input:p.input??'sequence',
+      ...(p.resolutionDefault==='4k/1'?{resolutionDefault:p.resolutionDefault}:{}),
     };
   }
   if (key === "ui/selection") {

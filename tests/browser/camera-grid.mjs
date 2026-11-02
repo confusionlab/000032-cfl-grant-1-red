@@ -205,6 +205,11 @@ try {
   assert.match(graphics, /RTX 5090/i);
   assert.doesNotMatch(graphics, /SwiftShader|software|llvmpipe/i);
   report.graphics = graphics;
+  assert.equal(await evaluate('customPaint.animation.selected.id'), 'simple-edit');
+  assert.equal(await evaluate('document.querySelector("#quality").value'), '4096');
+  assert.equal(await evaluate('customPaint.engine.canvas.width'), 4096);
+  assert.equal(await evaluate('document.querySelectorAll(".brand,.crumb,[data-view=compare],#reference,#input-mode,#animation-library,#demo-scene,#load-animation,#import,#motion-test").length'), 0);
+  check('simplified Studio opens only the full Simple Blender edit at 4K');
   const count = await evaluate(
     'document.querySelectorAll(".camera-card").length',
   );
@@ -436,24 +441,10 @@ try {
     "lazy bottom-of-grid paint",
     await evaluate("customPaint.animation.gridCacheStats"),
   );
-  await evaluate(
-    `document.querySelector('#demo-scene').value='SH010_Opening';document.querySelector('#demo-scene').dispatchEvent(new Event('change'));`,
-  );
-  await waitIndex(0);
-  await click("#mark-next");
-  await waitIndex(1);
-  assert.equal(await evaluate('customPaint.effective("Red").Seed'), 48);
-  check("source scene and edit share the camera style");
-  await evaluate(
-    `document.querySelector('#demo-scene').value='SH040_Dance';document.querySelector('#demo-scene').dispatchEvent(new Event('change'));`,
-  );
-  await waitIndex(0);
-  assert.equal(
-    await evaluate('document.querySelectorAll(".camera-card").length'),
-    4,
-  );
+  await evaluate('document.querySelector("#camera-grid").scrollTop=0');
   await waitCard(0, 640);
-  check("grid includes scenes outside the edit");
+  assert.equal(await evaluate('customPaint.animation.selected.id'), 'simple-edit');
+  check("grid stays within the full edit");
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 390,
     height: 844,
@@ -472,10 +463,8 @@ try {
   await screenshot("mobile-1-column-fit");
   check("narrow viewport fit (desktop emulation)", phone);
   report.assetCache = await evaluate("customPaint.animation.assetCacheStats");
-  await evaluate(
-    `document.querySelector('#input-mode').value='plate';document.querySelector('#input-mode').dispatchEvent(new Event('change'));`,
-  );
-  assert.equal(await evaluate("customPaint.animation.active"), false);
+  await click('#camera-timeline');
+  assert.equal(await evaluate("customPaint.animation.active"), true);
   assert.equal(await evaluate("customPaint.engine.suspendPreview"), false);
   assert.equal(
     await evaluate('document.querySelector(".sidebar").hasAttribute("inert")'),
@@ -487,9 +476,13 @@ try {
     ),
     true,
   );
-  check("leaving the grid restores the ordinary Studio controls and renderer");
-  await evaluate('customPaint.set("Red","Seed",19)');await evaluate('customPaint.projectSync.flush()');await evaluate('localStorage.clear();window.customPaint=undefined');await cdp('Page.reload');await ready();
-  assert.equal(await evaluate('customPaint.animation.active'),false);assert.equal(await evaluate('customPaint.effective("Red").Seed'),19);check('non-camera profile and input mode restore from PC without browser state');
+  check("timeline restores the Studio controls and renderer");
+  await evaluate('customPaint.set("Red","Seed",19);document.querySelector("#quality").value="1280";document.querySelector("#quality").dispatchEvent(new Event("change"))');
+  await evaluate('customPaint.projectSync.flush()');await evaluate('localStorage.clear();window.customPaint=undefined');await cdp('Page.reload');await ready();
+  assert.equal(await evaluate('customPaint.animation.selected.id'),'simple-edit');
+  assert.equal(await evaluate('customPaint.effective("Red").Seed'),19);
+  assert.equal(await evaluate('customPaint.engine.canvas.width'),1280);
+  check('camera style and explicit resolution choice restore from PC without browser state');
   assert.equal(browserErrors.length, 0, JSON.stringify(browserErrors));
   check("no browser errors");
   report.passed = true;
