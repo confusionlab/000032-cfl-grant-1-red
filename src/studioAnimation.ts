@@ -12,6 +12,8 @@ import {cameraStyleId} from './camera-marks';
 import {CameraGrid} from './camera-grid';
 import {previewKey} from './paint-preview-cache';
 import {resolveSettings,type Preset} from './model';
+import type {ProjectSync} from './project-sync';
+import type {CameraLayout,CameraSelection,StudioPreferences} from './project-state';
 
 export function installAnimationStudio(
   engine: PaintEngine,
@@ -24,6 +26,7 @@ export function installAnimationStudio(
     preset?: () => unknown;
     presetFor:(s:Sequence)=>Preset;
     applyPreset:(value:unknown)=>void;
+    project?:ProjectSync;
   },
 ) {
   const $ = <E extends HTMLElement>(s: string) => document.querySelector<E>(s)!;
@@ -38,6 +41,7 @@ export function installAnimationStudio(
   const initialScene = new URLSearchParams(location.search).get("scene");
   if (initialScene === "hug" || initialScene === "dance")
     {$<HTMLSelectElement>("#demo-scene").value = initialScene;$<HTMLSelectElement>('#animation-library').value='original';}
+  else {const saved=hooks.project?.get<CameraSelection>('ui/selection');if(saved)$<HTMLSelectElement>('#animation-library').value=saved.library;}
   $('.workbench').insertAdjacentHTML('beforeend','<section id="edit-marks" class="hidden" aria-label="Scene clips and parameter marks"><div id="edit-clips"></div><div id="mark-track" aria-label="Camera cuts on the edit"></div><div class="mark-navigation"><button id="mark-prev">Previous mark</button><select id="parameter-mark" aria-label="Camera parameter mark"></select><button id="mark-next">Next mark</button></div><div id="mark-info"></div></section>');
   $('.stage').insertAdjacentHTML('afterend','<section id="camera-grid" class="camera-grid hidden" aria-label="Camera point grid"></section>');
   $('#canvas-wrap').insertAdjacentHTML('beforeend','<img id="camera-fast-preview" class="hidden" alt="Cached browser paint preview while the frame loads">');
@@ -73,6 +77,7 @@ export function installAnimationStudio(
   let gridMode=false;
   let columns=3;
   try{const preferences=JSON.parse(localStorage.getItem('custom-paint-camera-layout/1')??'{}');gridMode=preferences.view==='grid';columns=Math.max(1,Math.min(6,Math.round(preferences.columns)||3));}catch{/* defaults */}
+  const savedLayout=hooks.project?.get<CameraLayout>('ui/layout');if(savedLayout){gridMode=savedLayout.view==='grid';columns=savedLayout.columns;}
   let clipboard:Preset|undefined;
   let quickPreviewUrl:string|undefined,fastPreviewHits=0;
   function clearQuickPreview(){const image=$<HTMLImageElement>('#camera-fast-preview');image.classList.add('hidden');image.removeAttribute('src');if(quickPreviewUrl)URL.revokeObjectURL(quickPreviewUrl);quickPreviewUrl=undefined;}
@@ -108,7 +113,7 @@ export function installAnimationStudio(
   }});
   grid.setColumns(columns);
   $<HTMLInputElement>('#camera-columns').value=String(columns);
-  function setGridMode(next:boolean){
+  function setGridMode(next:boolean,save=false){
     clearQuickPreview();
     gridMode=next;const visible=!!previewMarks();
     $('.stage').classList.toggle('hidden',visible&&gridMode);grid.show(visible&&gridMode);
@@ -119,10 +124,11 @@ export function installAnimationStudio(
     engine.suspendPreview=visible&&gridMode;
     if(visible&&!gridMode)engine.requestRender();
     try{localStorage.setItem('custom-paint-camera-layout/1',JSON.stringify({view:gridMode?'grid':'timeline',columns}));}catch{/* layout is still usable */}
+    if(save||!hooks.project?.get('ui/layout'))hooks.project?.set('ui/layout',{view:gridMode?'grid':'timeline',columns});
   }
-  $('#camera-timeline').onclick=()=>setGridMode(false);
-  $('#camera-grid-view').onclick=()=>setGridMode(true);
-  $('#camera-columns').onchange=()=>{const value=Number($<HTMLInputElement>('#camera-columns').value);columns=Number.isFinite(value)?Math.max(1,Math.min(6,Math.round(value))):3;$<HTMLInputElement>('#camera-columns').value=String(columns);grid.setColumns(columns);setGridMode(gridMode);};
+  $('#camera-timeline').onclick=()=>setGridMode(false,true);
+  $('#camera-grid-view').onclick=()=>setGridMode(true,true);
+  $('#camera-columns').onchange=()=>{const value=Number($<HTMLInputElement>('#camera-columns').value);columns=Number.isFinite(value)?Math.max(1,Math.min(6,Math.round(value))):3;$<HTMLInputElement>('#camera-columns').value=String(columns);grid.setColumns(columns);setGridMode(gridMode,true);};
   function styleStatus(message:string){$('#camera-style-status').textContent=message;}
   async function copyStyle(){
     if(!previewMarks()||loading||seeking)return;
@@ -241,6 +247,7 @@ export function installAnimationStudio(
         );
       index = t.index;
       const mark=previewMarks()?.[index];
+      hooks.project?.set('ui/selection',{library:$<HTMLSelectElement>('#animation-library').value,scene:t.sequence.id,index,...(mark?{markId:mark.source.parameterMark.markId,cameraId:mark.source.parameterMark.cameraId}:{})});
       if(mark){
         grid.select(index);
         $<HTMLSelectElement>('#parameter-mark').value=String(index);
@@ -364,7 +371,7 @@ export function installAnimationStudio(
     engine.setMode(
       new URLSearchParams(location.search).get("view") === "source"
         ? "source"
-        : "paint",
+        : hooks.project?.get<StudioPreferences>('ui/studio')?.view==='source'?'source':'paint',
     );
     if(!previewMarks())hooks.profile(selected);
     configure();
@@ -381,12 +388,14 @@ export function installAnimationStudio(
         : selected.id === "hug"
           ? 94
           : selected.frames[0].frame;
-    await seek(
-      Math.max(
-        0,
-        selected.frames.findIndex((f) => f.frame === target),
-      ),
-    );
+    const saved=hooks.project?.get<CameraSelection>('ui/selection');
+    let next=Math.max(0,selected.frames.findIndex(f=>f.frame===target));
+    if(saved?.scene===selected.id&&saved.library===$<HTMLSelectElement>('#animation-library').value){
+      const marks=previewMarks();const direct=marks?.findIndex(m=>m.source.parameterMark.markId===saved.markId)??-1;
+      const same=marks?.map((m,i)=>({m,i})).filter(({m})=>m.source.parameterMark.cameraId===saved.cameraId).sort((a,b)=>Math.abs(a.i-saved.index)-Math.abs(b.i-saved.index))[0]?.i;
+      next=direct>=0?direct:same??Math.min(saved.index,selected.frames.length-1);
+    }
+    await seek(next);
   }
   async function enter() {
     if (loading) return;
@@ -411,6 +420,7 @@ export function installAnimationStudio(
         const select=$<HTMLSelectElement>('#demo-scene');
         select.replaceChildren(...manifest.shots.map(s=>{const o=document.createElement('option');o.value=s.id;o.textContent=s.label;return o;}));
         if(initialScene&&manifest.shots.some(s=>s.id===initialScene))select.value=initialScene;
+        else {const saved=hooks.project?.get<CameraSelection>('ui/selection');if(saved&&saved.library===library&&manifest.shots.some(s=>s.id===saved.scene))select.value=saved.scene;}
       }
       await engine.loadOriginalCanvas();
       await choose($<HTMLSelectElement>("#demo-scene").value);

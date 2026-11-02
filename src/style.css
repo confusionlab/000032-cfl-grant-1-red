@@ -631,6 +631,14 @@ input {
 .hidden {
   display: none !important;
 }
+#project-storage {flex-shrink:0;border-bottom:1px solid var(--line);background:#1b2020;font-size:11px;padding:5px 14px;color:#a9d8b4;}
+#project-storage summary {cursor:pointer;}
+#project-storage[data-phase="saving"] {color:#e5c38a;}
+#project-storage[data-phase="offline"],#project-storage[data-phase="conflict"] {color:#f3b0a2;}
+#project-storage > div {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;}
+#storage-path {overflow-wrap:anywhere;max-width:100%;color:#c9d0d1;}
+#storage-message {flex-basis:100%;}
+@media(max-width:650px){.header-actions {flex-wrap:wrap;justify-content:flex-end;gap:4px;}.header-actions button {padding:5px 7px;font-size:10px;}}
 @keyframes spin {
   to {
     transform: rotate(360deg);

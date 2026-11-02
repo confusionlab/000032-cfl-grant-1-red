@@ -42,9 +42,11 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$env:USERPROFILE\.loc
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Start-TailnetDev.ps1 -Https -Check
 ```
 
-Paint autosaves and raster caches belong to each browser/origin. Use **Save
-preset / Load preset** to move existing styles from localhost to the HTTPS
-address or to another device. The main Studio's PNG downloads work in the
+Studio parameters now autosave to the shared PC Google Drive file described in
+[project-storage.md](project-storage.md). Localhost and HTTPS clients use that
+same bank; old browser styles migrate on refresh. Raster caches remain local
+to the browser. **Save preset / Load preset** remains available for portable
+copies. The main Studio's PNG downloads work in the
 viewing browser. The separate workstation-only video/still capture sinks still
 use their local capture workflows; serving the Studio does not move those
 Windows processes onto a phone.

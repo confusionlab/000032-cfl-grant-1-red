@@ -89,8 +89,9 @@ when the camera content is equivalent. Controller hierarchy changes can require
 reassignment. Older banks without configuration data migrate by their original
 anchors; ambiguous or conflicting styles require review. Scene-order `/1`
 presets remain refused. No IDs or properties are written into the artist's
-scene. Save the preset file before switching devices/browsers: local autosaves
-are browser-specific, while the downloaded bank is portable.
+scene. The approval renderer's narrow `/2` bank uses its own browser cache and
+portable preset file. Full Studio styles use the shared PC Drive store described
+in [project-storage.md](project-storage.md).
 
 **Sync occurs on source re-export**, not continuously inside the open Blender
 session. `--marks-only` refreshes `marks.json` for inspection without exporting
@@ -170,9 +171,9 @@ the edit's underlying movie, music and empty tail are not painted scene clips.
 Full frame-by-frame animation and audio export follow approval. No still sequence
 is advertised or encoded as the full animation.
 
-Each mark stores the full Studio settings locally in this browser. **Save preset**
-on a camera mark downloads the complete saved camera style bank, and **Load preset**
-restores it on another browser/device. Timing comes from the latest source export,
+Each configuration stores the full Studio settings in the shared PC Drive file.
+**Save preset** downloads a portable camera bank, and **Load preset** imports it.
+Other devices using the PC app load the shared settings automatically. Timing comes from the latest source export,
 while style matching uses source IDs and anchors. Re-export after changing Blender
 keys or edit trims; this is snapshot sync, not a live Blender connection.
 
@@ -208,9 +209,11 @@ Up/Down move a grid row, Page Up/Down move one camera, and Home/End select the
 first/last point. Rapid requests commit only the latest frame, and a clipboard
 read cannot paste onto a different camera if navigation finishes in the meantime.
 
-The Studio bank remains `custom-paint-studio-marks/1`, with optional camera
+The Studio's portable bank remains `custom-paint-studio-marks/1`, with optional camera
 configuration metadata for backward compatibility. **Save preset / Load
-preset** downloads/restores the full bank. The separate approval renderer uses
+preset** downloads/restores the full bank. Authored Studio state now autosaves
+to the PC's shared Google Drive file; see [project-storage.md](project-storage.md).
+Browser storage is a recovery copy. The separate approval renderer uses
 the narrower `/2` stroke-only bank. Both match configuration content; these are
 different preset formats. Unmatched styles stay in the bank; conflicting styles
 are reported rather than silently selected. Unreadable existing browser data is
@@ -229,9 +232,9 @@ style or re-exporting inputs cannot reuse old pixels. Cached thumbnails can
 cover a timeline seek while its live frame loads. Source requests deduplicate;
 the Simple Blender source cache is bounded to 192 MiB and decoded EXR pixels to
 128 MiB. Each frame still owns its GPU textures, preventing reuse of disposed
-textures. Browser storage failures fall back to the current session. Caches and
-autosaves belong to the browser origin; use the downloaded style bank across
-devices. Timing sync still requires a Blender source re-export.
+textures. Raster cache failures fall back to the current session. Authored Studio
+settings use PC/Drive persistence; browser recovery remains available while the
+PC is unavailable. Timing sync still requires a Blender source re-export.
 
 ## Hardware end-to-end check
 

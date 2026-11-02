@@ -5,6 +5,9 @@ import {installAnimationStudio} from './studioAnimation';
 import type {Sequence} from './sequences';
 import {equivalentConfiguration} from './camera-marks';
 import {studioMarkStorage,parseCameraStyles,findCameraStyle,storeCameraStyle,type CameraStyles} from './camera-styles';
+import {ProjectSync,type SaveStatus} from './project-sync';
+import {cameraRecords,profileKey,type ProjectSnapshot,type StudioPreferences} from './project-state';
+import {stableStringify} from './camera-marks';
 
 import {
   type Shot,
@@ -25,6 +28,8 @@ app.innerHTML = `<main class="app"><header class="header"><div class="brand"><sv
 
 const $ = <T extends HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
+$('.header-actions').insertAdjacentHTML('afterbegin','<button id="save-project" disabled>Save to Drive</button>');
+$('.workbench').insertAdjacentHTML('afterbegin','<details id="project-storage"><summary id="storage-status" role="status" aria-live="polite">Connecting to PC storage…</summary><div><code id="storage-path"></code><span id="storage-message"></span><button id="storage-retry">Retry save</button><button id="storage-use-saved" class="hidden">Use saved version</button><button id="storage-keep-draft" class="hidden">Save my draft instead</button></div></details>');
 
 let engine: PaintEngine;
 let shot: Shot;
@@ -49,17 +54,68 @@ let cameraStyles:CameraStyles={};
 let lastStoredStyles='';
 let styleRestoreBlocked=false;
 let bankReadBlocked=false;
+let projectSync:ProjectSync|undefined;
+let receivingProject=false;
+let studioReady=false;
+let legacyCameraStyles:CameraStyles={};
+let browserMigrationDone=false;
+const currentProfileKey=()=>profileKey(sequenceBankKey??'white-world');
 const currentPreset=():Preset=>structuredClone({schema:'custom-paint-preset/1',global,scene:sceneOverrides,layers:overrides,post:shot.post,hiddenLayers:[...engine.hiddenLayers]});
 function storeMark(){
- if(!activeParameterMark||styleRestoreBlocked)return;
+ if(!engine||receivingProject||styleRestoreBlocked)return;
  try{
-  cameraStyles=storeCameraStyle(cameraStyles,activeParameterMark,currentPreset());
-  if(bankReadBlocked)return;
-  const encoded=JSON.stringify(cameraStyles);
-  if(encoded!==lastStoredStyles){localStorage.setItem(markStorage,encoded);lastStoredStyles=encoded;}
+  if(activeParameterMark){
+   const previous=cameraStyles;
+   cameraStyles=storeCameraStyle(cameraStyles,activeParameterMark,currentPreset());
+   for(const id of new Set([...Object.keys(previous),...Object.keys(cameraStyles)]))if(stableStringify(previous[id])!==stableStringify(cameraStyles[id]))projectSync?.set('camera/'+id,cameraStyles[id]??null);
+   if(!bankReadBlocked){const encoded=JSON.stringify(cameraStyles);if(encoded!==lastStoredStyles){localStorage.setItem(markStorage,encoded);lastStoredStyles=encoded;}}
+  }else projectSync?.set(currentProfileKey(),currentPreset());
  }catch{toast('Could not save camera styles in this browser. Use Save preset to keep a copy.');}
 }
 window.addEventListener('pagehide',storeMark);
+
+function saveStatus(status:SaveStatus){
+ const label={loading:'Connecting to PC storage…',saved:'Saved to Drive',saving:'Saving to Drive…',offline:'Not saved to Drive · retry needed',conflict:'Save conflict · draft retained'}[status.phase];
+ $('#storage-status').textContent=label;$('#project-storage').dataset.phase=status.phase;
+ $('#storage-path').textContent=status.path;$('#storage-message').textContent=status.message??'';
+ $('#storage-use-saved').classList.toggle('hidden',status.phase!=='conflict');$('#storage-keep-draft').classList.toggle('hidden',status.phase!=='conflict');
+ $<HTMLButtonElement>('#storage-retry').disabled=status.phase==='saving';
+}
+function cacheStyles(){try{const encoded=JSON.stringify(cameraStyles);localStorage.setItem(markStorage,encoded);lastStoredStyles=encoded;}catch{/* PC storage is authoritative */}}
+function receiveProject(snapshot:ProjectSnapshot){
+ cameraStyles=cameraRecords(snapshot);
+ try{migrateBrowserStyles();}catch(error){toast('Browser recovery migration: '+String(error));}
+ if(!studioReady)return;
+ animationBanks.clear();cacheStyles();
+ const saved=activeParameterMark?findCameraStyle(activeParameterMark,cameraStyles)?.preset:projectSync?.get<Preset>(currentProfileKey());
+ if(saved&&stableStringify(saved)!==stableStringify(currentPreset())){
+  receivingProject=true;try{window.clearTimeout(editTimer);applyPreset(saved);}finally{receivingProject=false;}
+ }
+ animation?.stylesChanged();
+}
+function saveStudioPreferences(){
+ if(receivingProject||!projectSync)return;
+ projectSync.set('ui/studio',{activeLayer,scope,quality:Number($<HTMLSelectElement>('#quality').value),density:$<HTMLSelectElement>('#density-mode').value,view:$('#canvas-wrap').classList.contains('compare')?'compare':engine.renderMode,input:$<HTMLSelectElement>('#input-mode').value});
+}
+function migrateBrowserStyles(){
+ if(!projectSync?.connected||bankReadBlocked||browserMigrationDone)return;
+ const migration='custom-paint-drive-migrated/1';
+ try{if(localStorage.getItem(migration)===projectSync.storageLocation){browserMigrationDone=true;return;}}catch{/* browser recovery is optional */}
+ if(Object.keys(legacyCameraStyles).length){
+  let client:string|null=null;try{client=localStorage.getItem('custom-paint-client/1');}catch{/* use a session migration identity */}
+  if(!client||!/^[-a-f0-9]{36}$/.test(client)){client=crypto.randomUUID();try{localStorage.setItem('custom-paint-client/1',client);}catch{/* Drive still keeps the recovery bank */}}
+  projectSync.set('recovery/'+client,{schema:'custom-paint-browser-recovery/1',origin:location.origin,marks:legacyCameraStyles});
+  for(const entry of Object.values(legacyCameraStyles))if(!findCameraStyle(entry.mark,cameraStyles)){
+   cameraStyles=storeCameraStyle(cameraStyles,entry.mark,entry.preset);
+   const id=entry.mark.cameraId??entry.mark.markId;projectSync.set('camera/'+id,entry);
+  }
+ }
+ browserMigrationDone=true;try{localStorage.setItem(migration,projectSync.storageLocation);}catch{/* migration is already queued on the PC */}
+}
+$('#storage-retry').onclick=()=>void projectSync?.retry();
+$('#storage-use-saved').onclick=()=>void projectSync?.resolveConflict(false);
+$('#storage-keep-draft').onclick=()=>void projectSync?.resolveConflict(true);
+$('#save-project').onclick=()=>{window.clearTimeout(editTimer);apply();saveStudioPreferences();void projectSync?.retry();};
 
 function nativeBank(sequence:Sequence):SettingsBank {
  const layers:Record<string,Settings>={};
@@ -106,6 +162,7 @@ function animationProfile(sequence:Sequence|null){
   const match=findCameraStyle(activeParameterMark,cameraStyles);
   if(match){const p=parsePreset(match.preset,controls,shot.layers.map(l=>l.name));global=p.global;sceneOverrides=p.scene;overrides=p.layers;if(p.post)engine.updatePost(p.post);hiddenLayers=p.hiddenLayers??[];}
  }catch(e){styleRestoreBlocked=true;toast('Camera style restore: '+String(e));}
+ if(!activeParameterMark){const stored=projectSync?.get<Preset>(currentProfileKey());if(stored){global=stored.global;sceneOverrides=stored.scene;overrides=stored.layers;if(stored.post)engine.updatePost(stored.post);hiddenLayers=stored.hiddenLayers??[];}}
  for(const l of shot.layers)engine.setLayerVisible(l.name,!hiddenLayers.includes(l.name));
  if(!sequence){$('.crumb').textContent='CFL Grant 1 Red / White world';$('.meta').innerHTML='CUSTOM PAINT / THREE.JS<br>Length 1 = 10% of image height<br>Width 1 = 1% of image height<br>Brushes retain their complete shape.';refreshClips();}
  $('#canvas-wrap').classList.remove('compare');$<HTMLImageElement>('#reference').src=sequence?`/animation/original/references/${sequence.id==='hug'?'hug-0094':'dance-0025'}.png`:'/shot/reference.png';
@@ -166,6 +223,7 @@ function edit(control: Control, value: number | boolean) {
   try {
     styleRestoreBlocked=false;
     owner()[control.label] = validateSetting(value, control);
+    storeMark();
     window.clearTimeout(editTimer);
     editTimer = window.setTimeout(apply, 50);
     return true;
@@ -194,6 +252,7 @@ function drawLayers() {
       activeLayer = el.dataset.layer!;
       drawLayers();
       drawControls();
+      saveStudioPreferences();
     };
   document
     .querySelectorAll<HTMLInputElement>("[data-visible]")
@@ -336,10 +395,11 @@ function download(blob: Blob, name: string) {
 $("#scope").onchange = () => {
   scope = $<HTMLSelectElement>("#scope").value;
   drawControls();
+  saveStudioPreferences();
 };
 
 $("#input-mode").onchange = () => {
-  if($<HTMLSelectElement>('#input-mode').value==='sequence'){void animation?.enter();return;}
+  if($<HTMLSelectElement>('#input-mode').value==='sequence'){saveStudioPreferences();void animation?.enter();return;}
   animation?.leave();
   engine.setSource(
     $<HTMLSelectElement>("#input-mode").value as "plate" | "gltf",
@@ -348,6 +408,7 @@ $("#input-mode").onchange = () => {
     engine.sourceMode === "gltf"
       ? "Live glTF · drag to orbit / scroll to zoom · imported Blender rigs animate here"
       : "Camera-locked Blender buffers · original oil atlas · whole brushstrokes";
+  saveStudioPreferences();
 };
 
 $("#density-mode").onchange = () => {
@@ -355,10 +416,12 @@ $("#density-mode").onchange = () => {
     $<HTMLSelectElement>("#density-mode").value === "render";
   apply();
   engine.resize(engine.canvas.width);
+  saveStudioPreferences();
 };
 
-$("#quality").onchange = () =>
-  engine.resize(Number($<HTMLSelectElement>("#quality").value));
+$("#quality").onchange = () => {
+  engine.resize(Number($<HTMLSelectElement>("#quality").value));saveStudioPreferences();
+};
 
 document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach(
   (el) =>
@@ -370,6 +433,7 @@ document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach(
       $("#canvas-wrap").classList.toggle("compare", view === "compare");
       engine.setMode(view === "source" ? "source" : "paint");
       invalidateExport();
+      saveStudioPreferences();
     }),
 );
 
@@ -481,7 +545,11 @@ $<HTMLInputElement>("#preset-file").onchange = async (e) => {
     if(data.schema===markStorage){
       const next=parseCameraStyles(data.marks,controls,shot.layers.map(l=>l.name));
       const current=activeParameterMark&&findCameraStyle(activeParameterMark,next);
-      localStorage.setItem(markStorage,JSON.stringify(next));bankReadBlocked=false;cameraStyles=next;lastStoredStyles=JSON.stringify(next);animationBanks.clear();
+      for(const entry of Object.values(next)){
+       const old=cameraStyles;cameraStyles=storeCameraStyle(cameraStyles,entry.mark,entry.preset);
+       for(const id of new Set([...Object.keys(old),...Object.keys(cameraStyles)]))if(stableStringify(old[id])!==stableStringify(cameraStyles[id]))projectSync?.set('camera/'+id,cameraStyles[id]??null);
+      }
+      bankReadBlocked=false;cacheStyles();animationBanks.clear();
       if(current)applyPreset(current.preset);
       animation?.stylesChanged();
       toast('Camera style bank loaded. Source timing stays with the Blender export.');return;
@@ -569,13 +637,19 @@ async function start() {
     }
 
     engine = new PaintEngine($<HTMLCanvasElement>("#paint-canvas"), shot);
-    try{cameraStyles=parseCameraStyles(JSON.parse(localStorage.getItem(markStorage)??'{}'),controls,shot.layers.map(l=>l.name));lastStoredStyles=JSON.stringify(cameraStyles);}catch(e){bankReadBlocked=true;toast('Camera styles: '+String(e)+' Existing browser data was kept.');}
+    try{legacyCameraStyles=parseCameraStyles(JSON.parse(localStorage.getItem(markStorage)??'{}'),controls,shot.layers.map(l=>l.name));cameraStyles=legacyCameraStyles;lastStoredStyles=JSON.stringify(cameraStyles);}catch(e){bankReadBlocked=true;toast('Camera styles: '+String(e)+' Existing browser data was kept.');}
+    projectSync=new ProjectSync({controls,layers:shot.layers.map(l=>l.name),status:saveStatus,changed:receiveProject});
+    await projectSync.open();migrateBrowserStyles();
+    const white=projectSync.get<Preset>(profileKey('white-world'));
+    if(white){global=white.global;sceneOverrides=white.scene;overrides=white.layers;if(white.post)engine.updatePost(white.post);for(const l of shot.layers)engine.setLayerVisible(l.name,!white.hiddenLayers?.includes(l.name));}
+    const preferences=projectSync.get<StudioPreferences>('ui/studio');
+    if(preferences){activeLayer=preferences.activeLayer;scope=preferences.scope;$<HTMLSelectElement>('#scope').value=scope;$<HTMLSelectElement>('#quality').value=String(preferences.quality);$<HTMLSelectElement>('#density-mode').value=preferences.density;engine.renderQuality=preferences.density==='render';engine.resize(preferences.quality);}
     const graphics=engine.graphicsInfo();$('.badge').textContent=/SwiftShader|llvmpipe|softpipe|software|Basic Render/i.test(graphics)?'SOFTWARE / WEBGL2':'GPU / WEBGL2';$('.badge').title=graphics;
     $('#paint-canvas').addEventListener('webglcontextlost',()=>{$('#stage-note').textContent='Graphics context lost. Waiting for Chrome to restore the renderer.';});
     $('#paint-canvas').addEventListener('webglcontextrestored',()=>{$('#stage-note').textContent='Graphics restored · rebuilding paint buffers…';});
     const startupParams = new URLSearchParams(location.search);
     const originalDemo = startupParams.get('checkpoint') === 'original-demo'
-      || (!startupParams.has('checkpoint') && !startupParams.has('diagnostic'));
+      || (!startupParams.has('checkpoint') && !startupParams.has('diagnostic') && (preferences?.input??'sequence')==='sequence');
     if(originalDemo)engine.renderMode='source';
     drawLayers();
     drawControls();
@@ -583,12 +657,17 @@ async function start() {
     await engine.load((message) => {
       $("#load-message").textContent = message;
     });
-    animation=installAnimationStudio(engine,{profile:animationProfile,message:()=>{},invalidate:invalidateExport,flush:()=>{window.clearTimeout(editTimer);apply();},layout:()=>{invalidateExport();$('#canvas-wrap').style.aspectRatio=String(engine.aspect);},preset:currentPreset,presetFor,applyPreset});
+    for(const l of shot.layers)engine.setLayerVisible(l.name,!white?.hiddenLayers?.includes(l.name));apply();
+    animation=installAnimationStudio(engine,{profile:s=>{animationProfile(s);queueMicrotask(saveStudioPreferences);},message:()=>{},invalidate:invalidateExport,flush:()=>{window.clearTimeout(editTimer);apply();},layout:()=>{invalidateExport();$('#canvas-wrap').style.aspectRatio=String(engine.aspect);},preset:currentPreset,presetFor,applyPreset,project:projectSync});
     if (originalDemo) {
       $('#load-message').textContent = 'Opening Original-demo paint…';
       await animation.enter();
       if (!animation.active || animation.selected?.appearance !== 'original-demo/1' || !engine.sequenceActive)
         throw new Error('Original-demo paint could not load. ' + $('#stage-note').textContent);
+    }
+    if(!originalDemo){
+      if(preferences?.input==='gltf'){$<HTMLSelectElement>('#input-mode').value='gltf';engine.setSource('gltf');}
+      if(preferences){engine.setMode(preferences.view==='source'?'source':'paint');$('#canvas-wrap').classList.toggle('compare',preferences.view==='compare');document.querySelectorAll<HTMLElement>('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===preferences.view));}
     }
     $("#loading").classList.add("hidden");
     for (const id of ["#import", "#save-settings", "#export"])
@@ -603,6 +682,7 @@ async function start() {
       engine.setVisibilityDiagnostic(2);$("#stage-note").textContent='Pigment diagnostic: refracted source color, without oil tint or relief.';
     }
     engine.requestRender();
+    studioReady=true;cacheStyles();saveStudioPreferences();$<HTMLButtonElement>('#save-project').disabled=false;
 
     engine.onFrame(() => {
       $("#generation").textContent =
@@ -619,6 +699,7 @@ async function start() {
     Object.assign(window, {
       customPaint: {
         animation,
+        projectSync,
         engine,
         shot,
         controls,

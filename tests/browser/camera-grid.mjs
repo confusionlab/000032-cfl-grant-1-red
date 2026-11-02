@@ -8,6 +8,14 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 const url = process.argv[2] ?? "http://127.0.0.1:5173";
+const persistenceInfo = await (
+  await fetch(new URL("/api/project-state", url))
+).json();
+assert.equal(
+  persistenceInfo.storage?.testStore,
+  true,
+  "Run browser edits against an isolated CUSTOM_PAINT_DATA_DIR, never the artist Drive store.",
+);
 const chrome =
   process.env.CAMERA_TEST_CHROME ??
   "C:/Program Files/Google/Chrome/Application/chrome.exe";
@@ -347,10 +355,24 @@ try {
   );
   assert.equal(await evaluate('customPaint.effective("Red").Seed'), 48);
   check("download/upload style bank");
+  await evaluate(
+    `document.querySelector('#parameter-mark').value='0';document.querySelector('#parameter-mark').dispatchEvent(new Event('change'));`,
+  );
+  await waitIndex(0);
+  await evaluate("customPaint.projectSync.flush()");
+  await evaluate("localStorage.clear()");
+  await evaluate("window.customPaint=undefined");
   await cdp("Page.reload");
   await ready();
   await waitCard(0, 1280);
   assert.equal(await evaluate('customPaint.effective("Red").Seed'), 27);
+  await evaluate("customPaint.projectSync.flush()");
+  assert.equal(
+    await evaluate('document.querySelector("#storage-status").textContent'),
+    "Saved to Drive",
+  );
+  const savedProject=await(await fetch(new URL('/api/project-state',url))).json();
+  assert.ok(Object.entries(savedProject.state.records).some(([key,record])=>key.startsWith('camera/')&&record.value?.preset?.schema==='custom-paint-preset/1'));
   const persisted = await evaluate("customPaint.animation.gridCacheStats");
   assert.ok(persisted.diskHits > 0);
   check("reload restores style and persistent paint cache", persisted);
@@ -381,6 +403,8 @@ try {
   }
   const override = `(()=>{const original=window.fetch;const review=${JSON.stringify(review)};window.fetch=(input,init)=>String(input).endsWith('/camera-review/review.json')?Promise.resolve(new Response(JSON.stringify(review),{headers:{'content-type':'application/json'}})):original(input,init);})();`;
   await cdp("Page.addScriptToEvaluateOnNewDocument", { source: override });
+  await evaluate("customPaint.projectSync.flush()");
+  await evaluate("window.customPaint=undefined");
   await cdp("Page.reload");
   await ready();
   assert.equal(await evaluate('customPaint.effective("Red").Seed'), 27);
@@ -401,7 +425,13 @@ try {
     'document.querySelector("#camera-grid").scrollTop=document.querySelector("#camera-grid").scrollHeight',
   );
   await waitCard(count - 1, 640);
-  await until(()=>evaluate(`(()=>{const root=document.querySelector('#camera-grid').getBoundingClientRect();return [...document.querySelectorAll('.camera-card')].every(c=>{const box=c.getBoundingClientRect();return !(box.bottom<root.top-160||box.top>root.bottom+160)||!c.querySelector('img').hasAttribute('src');});})()`),'offscreen raster release');
+  await until(
+    () =>
+      evaluate(
+        `(()=>{const root=document.querySelector('#camera-grid').getBoundingClientRect();return [...document.querySelectorAll('.camera-card')].every(c=>{const box=c.getBoundingClientRect();return !(box.bottom<root.top-160||box.top>root.bottom+160)||!c.querySelector('img').hasAttribute('src');});})()`,
+      ),
+    "offscreen raster release",
+  );
   check(
     "lazy bottom-of-grid paint",
     await evaluate("customPaint.animation.gridCacheStats"),
@@ -442,12 +472,24 @@ try {
   await screenshot("mobile-1-column-fit");
   check("narrow viewport fit (desktop emulation)", phone);
   report.assetCache = await evaluate("customPaint.animation.assetCacheStats");
-  await evaluate(`document.querySelector('#input-mode').value='plate';document.querySelector('#input-mode').dispatchEvent(new Event('change'));`);
-  assert.equal(await evaluate('customPaint.animation.active'),false);
-  assert.equal(await evaluate('customPaint.engine.suspendPreview'),false);
-  assert.equal(await evaluate('document.querySelector(".sidebar").hasAttribute("inert")'),false);
-  assert.equal(await evaluate('document.querySelector("#camera-fast-preview").classList.contains("hidden")'),true);
-  check('leaving the grid restores the ordinary Studio controls and renderer');
+  await evaluate(
+    `document.querySelector('#input-mode').value='plate';document.querySelector('#input-mode').dispatchEvent(new Event('change'));`,
+  );
+  assert.equal(await evaluate("customPaint.animation.active"), false);
+  assert.equal(await evaluate("customPaint.engine.suspendPreview"), false);
+  assert.equal(
+    await evaluate('document.querySelector(".sidebar").hasAttribute("inert")'),
+    false,
+  );
+  assert.equal(
+    await evaluate(
+      'document.querySelector("#camera-fast-preview").classList.contains("hidden")',
+    ),
+    true,
+  );
+  check("leaving the grid restores the ordinary Studio controls and renderer");
+  await evaluate('customPaint.set("Red","Seed",19)');await evaluate('customPaint.projectSync.flush()');await evaluate('localStorage.clear();window.customPaint=undefined');await cdp('Page.reload');await ready();
+  assert.equal(await evaluate('customPaint.animation.active'),false);assert.equal(await evaluate('customPaint.effective("Red").Seed'),19);check('non-camera profile and input mode restore from PC without browser state');
   assert.equal(browserErrors.length, 0, JSON.stringify(browserErrors));
   check("no browser errors");
   report.passed = true;

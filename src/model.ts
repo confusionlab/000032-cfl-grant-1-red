@@ -153,7 +153,12 @@ export function parsePreset(
         c &&
         ["NodeSocketBool", "NodeSocketFloat", "NodeSocketInt"].includes(c.type)
       )
-        validateSetting(v, c);
+        // Native camera-unit exports can legitimately exceed the normalized
+        // Studio slider sizes (e.g. 4.2). Preserve those authored/native values
+        // in durable banks; workload controls retain their strict bounds.
+        if((s as Settings)['Original Demo']===true&&['Min Stroke Length','Max Stroke Length','Min Stroke Width','Max Stroke Width'].includes(key)){
+          if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>100)throw new RangeError('Invalid native stroke size');
+        }else validateSetting(v, c);
     }
   };
   settings(p.global);

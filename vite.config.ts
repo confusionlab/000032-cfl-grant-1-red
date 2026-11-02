@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 import { tailnetHosts } from './tools/tailnet-hosts.mjs';
+import { projectStoragePlugin } from './tools/project-store.mjs';
 export default defineConfig({
-  plugins:[{
+  plugins:[projectStoragePlugin(),{
     name:'manual-refresh-source-invalidation',
     configureServer(server){
       const source=resolve('src').replaceAll('\\','/')+'/';
