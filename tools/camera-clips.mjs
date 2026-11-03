@@ -33,6 +33,17 @@ const alive = (pid) => {
     return false;
   }
 };
+export function cameraClipRenderSchedule(plan) {
+  const staticHold = /^SH010(?:_|$)/.test(plan.point.scene);
+  return {
+    staticHold,
+    renderFrameCount: staticHold ? 1 : plan.frameCount,
+    renderSourceStart: staticHold ? plan.point.frame : plan.sourceStart,
+    renderEditStart: staticHold
+      ? plan.point.frame - plan.sourceStart + plan.editRange[0]
+      : plan.editRange[0],
+  };
+}
 export function cameraClipPlan(review, profile, request, controls, layers) {
   if (
     !request ||
@@ -68,6 +79,8 @@ export function cameraClipPlan(review, profile, request, controls, layers) {
     fps > 240
   )
     throw Error("Unsupported camera range.");
+  const sourceStart =
+    mark.range[0] - mark.clip.frameStart + mark.clip.sourceStart;
   const preset = parsePreset(request.preset, controls, layers),
     height = Math.round(
       STUDIO_RENDER_WIDTH /
@@ -77,8 +90,15 @@ export function cameraClipPlan(review, profile, request, controls, layers) {
     schema: "custom-paint-camera-clip-job/1",
     point: mark.source,
     editRange: mark.range,
-    sourceStart: mark.range[0] - mark.clip.frameStart + mark.clip.sourceStart,
+    sourceStart,
     frameCount,
+    // Hold the same representative frame shown in Studio, including its seed.
+    ...cameraClipRenderSchedule({
+      point: mark.source,
+      frameCount,
+      sourceStart,
+      editRange: mark.range,
+    }),
     fps,
     width: STUDIO_RENDER_WIDTH,
     height,
@@ -87,6 +107,13 @@ export function cameraClipPlan(review, profile, request, controls, layers) {
     profile,
     includeAudio: request.includeAudio !== false,
   };
+}
+export function cameraClipVideoFilter(plan) {
+  const base =
+    "vflip,pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv";
+  return plan.staticHold && plan.frameCount > 1
+    ? `${base},tpad=stop_mode=clone:stop=${plan.frameCount - 1}`
+    : base;
 }
 async function executable(candidates) {
   for (const file of candidates.filter(Boolean)) {

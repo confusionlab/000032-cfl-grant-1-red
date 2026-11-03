@@ -384,6 +384,7 @@ try {
     let lastProgress='';
     const completed=await until(async()=>{const s=await readState();if(s.phase==='error'||s.phase==='cancelled')throw Error(s.message);const progress=`${s.phase} ${s.done}/${s.total}`;if(progress!==lastProgress){console.log('CLIP_PROGRESS',progress);lastProgress=progress;}return s.phase==='complete'?s:null;},'animated clip complete',600000);
     assert.equal(completed.id,started.id);assert.equal(completed.verifiedFrames,10);assert.equal(completed.samples,3);
+    assert.equal(completed.staticHold,true);assert.equal(completed.renderedFrames,1);assert.equal(completed.renderTotal,1);
     assert.equal(completed.width,4096);assert.equal(completed.height,1708);assert.equal(completed.fps,12);assert.equal(completed.audio,true);
     assert.match(completed.graphics,/RTX 5090/i);
     await until(()=>evaluate('!document.querySelector("#camera-clip-download").classList.contains("hidden")'),'clip download button');
@@ -392,15 +393,15 @@ try {
     await fs.writeFile(path.join(directory,completed.outputName),bytes);
     const jobDirectory=path.join(persistenceInfo.storage.path.replace(/[/\\]project-state\.json$/,''),'Camera Clips',completed.id);
     const checksums=(await fs.readFile(path.join(jobDirectory,'frame-checksums.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
-    assert.deepEqual(checksums.map(s=>s.editFrame),Array.from({length:10},(_,i)=>451+i));
-    // Animation can contain authored holds. It must still include every frame.
-    assert.ok(new Set(checksums.map(s=>s.sha256)).size>1,'the output must not repeat one approval still');
+    assert.equal(checksums.length,1);assert.equal(checksums[0].editFrame,approvalFrame);assert.equal(checksums[0].repeat,10);
+    const sourceReceipt=JSON.parse(await fs.readFile(path.join(jobDirectory,'rolling/source-complete.json')));
+    assert.deepEqual(sourceReceipt,{frames:1,outputFrames:10});
     const paintedRaw=await fs.readFile(path.join(jobDirectory,'approval.rgba'));
     let maxDifference=0,difference=0,changed=0;for(let i=0;i<approvalRaw.length;i++){const delta=Math.abs(approvalRaw[i]-paintedRaw[i]);maxDifference=Math.max(maxDifference,delta);difference+=delta;if(delta)changed++;}
     check('Studio/clip pixel comparison',{approvalFrame,approvalHash,clipHash:checksums.find(s=>s.editFrame===approvalFrame).sha256,maxDifference,meanDifference:difference/approvalRaw.length,changed});
     assert.ok(maxDifference<=1&&difference/approvalRaw.length<0.001,'the same frame/style must match Studio within GPU byte rounding');
     assert.equal(createHash('sha256').update(await fs.readFile(review.source)).digest('hex'),sourceBefore);
-    check('every range frame is painted at 4K/3 samples, original FPS, aligned music, downloadable MP4',completed);
+    check('SH010 paints once and holds all 10 output frames at 4K/3 samples, original FPS, aligned music',completed);
     await screenshot('camera-clip-complete');
   }
   if(mainLayerOnly)await testMainCharacters();

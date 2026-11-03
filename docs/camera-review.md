@@ -338,6 +338,14 @@ MP4 adds at most one bottom padding row to satisfy its even-dimension format.
 The selected point's complete paint style (all layers, visibility and post) is
 captured when export starts. Music from 00_EDIT is mixed for exactly that range.
 
+SH010 is intentionally static per camera point. It evaluates and paints only
+that point's representative Studio frame once, then holds the painted image
+for the entire range. This also freezes any per-frame paint seed to the preview
+frame. The MP4 still contains every output frame at the original FPS, with the
+same duration and continuous aligned music. SH020, SH030 and other scenes
+continue evaluating and painting every frame. Progress and verification receipts
+distinguish painted frames from output frames.
+
 This uses the **last imported Blender snapshot**. Click **Refresh from Blender**
 first to include subsequent Blender edits. Export never touches the live scene,
 installs an add-on, or writes over an original blend. A PC job makes its own
@@ -362,7 +370,7 @@ test server, then run:
 node tests/browser/camera-grid.mjs http://127.0.0.1:5187 --camera-clip-only
 ```
 
-It checks cancellation, a full ten-frame camera range, Studio paint pixels
+It checks cancellation, a ten-frame SH010 hold painted only once, Studio paint pixels
 at its approval frame (within one byte of GPU rounding), original FPS, music, download, reloading/switching points
 while exporting, and preservation of the imported source. Generated files and
 evidence stay in ignored `local/` folders.

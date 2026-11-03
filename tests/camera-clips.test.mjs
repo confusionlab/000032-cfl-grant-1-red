@@ -7,6 +7,8 @@ import http from "node:http";
 import { createHash } from "node:crypto";
 import {
   cameraClipPlan,
+  cameraClipVideoFilter,
+  cameraClipRenderSchedule,
   CameraClipService,
   cameraClipPlugin,
   atomicJSON,
@@ -77,10 +79,15 @@ function inputs() {
   const request = { markId, editRange: [51, 60], preset, includeAudio: true };
   return { review, profile, preset, request };
 }
-test("camera clip includes every trimmed frame at edit FPS and freezes the paint style", () => {
+test("SH010 holds one Studio frame for the full trimmed duration at edit FPS", () => {
   const f = inputs(),
     plan = cameraClipPlan(f.review, f.profile, f.request, [], ["Main"]);
   assert.equal(plan.frameCount, 10);
+  assert.equal(plan.staticHold, true);
+  assert.equal(plan.renderFrameCount, 1);
+  assert.equal(plan.renderSourceStart, 104);
+  assert.equal(plan.renderEditStart, 52);
+  assert.match(cameraClipVideoFilter(plan), /tpad=stop_mode=clone:stop=9$/);
   assert.equal(plan.sourceStart, 103);
   assert.equal(plan.fps, 12);
   assert.equal(plan.width, 4096);
@@ -91,6 +98,63 @@ test("camera clip includes every trimmed frame at edit FPS and freezes the paint
   f.preset.layers.Main.Seed = 99;
   assert.equal(plan.preset.layers.Main.Seed, 7);
   assert.equal(f.review.shots[0].parts[0].role, 3);
+});
+test("SH020 and other scene names still evaluate and paint every frame", () => {
+  for (const scene of [
+    "SH020_Running",
+    "SH030_Exit",
+    "SH0100",
+    "Other_SH010",
+  ]) {
+    const f = inputs();
+    f.review.shots[0].scene = scene;
+    f.review.edit[0].scene = scene;
+    const plan = cameraClipPlan(f.review, f.profile, f.request, [], ["Main"]);
+    assert.equal(plan.staticHold, false);
+    assert.equal(plan.renderFrameCount, 10);
+    assert.equal(plan.renderSourceStart, 103);
+    assert.equal(plan.renderEditStart, 51);
+    assert.doesNotMatch(cameraClipVideoFilter(plan), /tpad/);
+  }
+});
+test("SH010 approval holds follow clip retiming and keep exact one-frame durations", () => {
+  const f = inputs();
+  f.review.shots[0].scene = "SH010_Opening";
+  f.review.edit[0].scene = "SH010_Opening";
+  f.review.edit[0].start += 20;
+  f.review.edit[0].endExclusive += 20;
+  f.review.edit[0].frameStart += 20;
+  f.request.editRange = [71, 80];
+  let plan = cameraClipPlan(f.review, f.profile, f.request, [], ["Main"]);
+  assert.equal(plan.renderSourceStart, 104);
+  assert.equal(plan.renderEditStart, 72);
+  assert.equal(plan.frameCount, 10);
+  f.review.edit[0].start = 72;
+  f.review.edit[0].endExclusive = 73;
+  f.request.editRange = [72, 72];
+  plan = cameraClipPlan(f.review, f.profile, f.request, [], ["Main"]);
+  assert.equal(plan.frameCount, 1);
+  assert.equal(plan.renderFrameCount, 1);
+  assert.doesNotMatch(cameraClipVideoFilter(plan), /tpad/);
+});
+test("requests from an older running app receive the same static render schedule", () => {
+  const f = inputs(),
+    plan = cameraClipPlan(f.review, f.profile, f.request, [], ["Main"]);
+  const legacy = structuredClone(plan);
+  for (const key of [
+    "staticHold",
+    "renderFrameCount",
+    "renderSourceStart",
+    "renderEditStart",
+  ])
+    delete legacy[key];
+  const schedule = cameraClipRenderSchedule(legacy);
+  assert.deepEqual(schedule, {
+    staticHold: true,
+    renderFrameCount: 1,
+    renderSourceStart: 104,
+    renderEditStart: 52,
+  });
 });
 test("camera clip refuses stale ranges, arbitrary paths, ambiguous IDs and malformed settings", () => {
   const f = inputs();

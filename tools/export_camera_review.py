@@ -249,10 +249,13 @@ if a.clip_plan:
     source_start = job['sourceStart']
     scene.frame_end = max(scene.frame_end, source_start + job['frameCount'] - 1)
     mark = dict(job['point']['parameterMark'], camera=job['point']['cameraName'])
-    for index in range(job['frameCount']):
+    render_count = job.get('renderFrameCount', job['frameCount'])
+    render_start = job.get('renderSourceStart', source_start)
+    edit_start = job.get('renderEditStart', job['editRange'][0])
+    for index in range(render_count):
         bpy.context.window.scene = scene
-        record = export_input(scene, mark, source_start + index, 'frame-' + str(index).zfill(6))
-        record['editFrame'] = job['editRange'][0] + index
+        record = export_input(scene, mark, render_start + index, 'frame-' + str(index).zfill(6))
+        record['editFrame'] = edit_start + index
         record['frame'] = record['editFrame']
         record_path = out / ('frame-' + str(index).zfill(6) + '.json')
         temp = record_path.with_suffix('.tmp')
@@ -263,7 +266,7 @@ if a.clip_plan:
         ack.unlink()
         for asset in [out / record['geometry'], out / record['lighting'], record_path]:
             asset.unlink(missing_ok=True)
-    (out / 'source-complete.json').write_text(json.dumps({'frames':job['frameCount']}), encoding='utf-8')
+    (out / 'source-complete.json').write_text(json.dumps({'frames':render_count,'outputFrames':job['frameCount']}), encoding='utf-8')
     print('CAMERA_CLIP_SOURCE_COMPLETE', flush=True)
     sys.exit(0)
 

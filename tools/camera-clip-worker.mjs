@@ -6,9 +6,24 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID, createHash } from "node:crypto";
-import { atomicJSON, releaseClipLock } from "./camera-clips.mjs";
+import {
+  atomicJSON,
+  releaseClipLock,
+  cameraClipVideoFilter,
+  cameraClipRenderSchedule,
+} from "./camera-clips.mjs";
 
-const config = JSON.parse(await fs.readFile(process.argv[2], "utf8"));
+const originalConfig = JSON.parse(await fs.readFile(process.argv[2], "utf8"));
+// Upgrade requests from an already-running app server as well as new plans.
+// Persist before Blender reads the same plan; both stages must render once.
+const config = {
+  ...originalConfig,
+  ...cameraClipRenderSchedule(originalConfig),
+};
+await atomicJSON(process.argv[2], config);
+const renderFrameCount = config.renderFrameCount ?? config.frameCount;
+const renderSourceStart = config.renderSourceStart ?? config.sourceStart;
+const renderEditStart = config.renderEditStart ?? config.editRange[0];
 const rolling = path.join(config.directory, "rolling");
 await fs.mkdir(rolling, { recursive: true });
 const statusFile = path.join(config.directory, "status.json");
@@ -18,6 +33,9 @@ let state = {
   phase: "starting",
   done: 0,
   total: config.frameCount,
+  renderTotal: renderFrameCount,
+  renderedFrames: 0,
+  staticHold: Boolean(config.staticHold),
   range: config.editRange,
   fps: config.fps,
   samples: config.samples,
@@ -137,7 +155,8 @@ try {
       "-i",
       "pipe:0",
       "-vf",
-      "vflip,pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv",
+      cameraClipVideoFilter(config),
+      ...(config.staticHold ? ["-frames:v", String(config.frameCount)] : []),
       "-c:v",
       "libx264",
       "-preset",
@@ -195,7 +214,7 @@ try {
           height: config.height,
           fps: config.fps,
           samples: config.samples,
-          total: config.frameCount,
+          total: renderFrameCount,
           preset: config.preset,
           profile: {
             ...config.profile,
@@ -215,7 +234,7 @@ try {
         return;
       }
       if (req.method === "GET" && route === "/next") {
-        if (index === config.frameCount) return json({ complete: true });
+        if (index === renderFrameCount) return json({ complete: true });
         const file = path.join(
           rolling,
           `frame-${String(index).padStart(6, "0")}.json`,
@@ -266,7 +285,7 @@ try {
         receiving = true;
         const capture =
           config.verifyPixels &&
-          config.sourceStart + index === config.point.frame
+          renderSourceStart + index === config.point.frame
             ? await fs.open(path.join(config.directory, "approval.rgba"), "w")
             : null;
         let bytes = 0;
@@ -287,8 +306,9 @@ try {
           path.join(config.directory, "frame-checksums.jsonl"),
           JSON.stringify({
             index,
-            editFrame: config.editRange[0] + index,
-            sourceFrame: config.sourceStart + index,
+            editFrame: renderEditStart + index,
+            sourceFrame: renderSourceStart + index,
+            repeat: config.staticHold ? config.frameCount : 1,
             sha256: hash.digest("hex"),
           }) + "\n",
         );
@@ -300,13 +320,16 @@ try {
         receiving = false;
         await save({
           phase: "rendering",
-          done: index,
-          message: `Painted ${index}/${config.frameCount} frames`,
+          done: config.staticHold ? config.frameCount : index,
+          renderedFrames: index,
+          message: config.staticHold
+            ? `Painted one SH010 frame · held for ${config.frameCount} output frames`
+            : `Painted ${index}/${config.frameCount} frames`,
         });
         return json({ ok: true });
       }
       if (req.method === "POST" && route === "/finish") {
-        if (index !== config.frameCount)
+        if (index !== renderFrameCount)
           throw Error("The camera range is incomplete.");
         json({ ok: true });
         if (!finishStarted) {
@@ -477,6 +500,10 @@ try {
   check();
   await atomicJSON(path.join(config.directory, "verification.json"), {
     decodedFrames: count,
+    renderedFrames: index,
+    staticHold: Boolean(config.staticHold),
+    renderSourceStart,
+    renderEditStart,
     editRange: config.editRange,
     sourceStart: config.sourceStart,
     fps: config.fps,
