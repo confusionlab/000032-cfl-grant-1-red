@@ -58,6 +58,35 @@ No visual approval or full animation render has occurred.
 
 ## Keeping parameters synced to source keys
 
+### Refresh directly from the Studio
+
+Click **Refresh from Blender** with `Simple Blender.blend` open and Blender Lab
+connected on the Windows PC. Stop Blender playback and finish Edit Mode first.
+The button includes unsaved edits without saving over the artist file, changing
+its active scene/frame/selection, or replacing an installed add-on. A private
+snapshot and job logs are retained under `Paint Studio/Blender Imports` in Drive.
+
+The PC runs the exporter in a separate background Blender process. Progress is
+shared between clients; closing the browser does not stop the job. The exporter
+also evaluates source frames consumed by `00_EDIT` beyond a scene's playback
+end, in its isolated copy only. Camera events, edit coverage and all generated
+assets must validate before the new manifest replaces the previous one. Failed
+jobs retain the last working inputs and can be retried.
+
+The Studio saves paint settings before starting and before automatically loading
+the completed inputs. A failed save offers **Load updated Blender** after the
+settings are saved. Matching camera configurations retain their styles. Run
+**Calculate paths** afterward to prepare the new geometry. This refresh still
+exports camera preview points, not every animation frame.
+
+The server uses the existing loopback Blender Lab protocol at port 9876. Server
+environment overrides are `CUSTOM_PAINT_BLEND_FILE` (absolute expected artist
+file) and `CUSTOM_PAINT_BLENDER_PORT`; browser requests cannot provide paths or
+code. Refresh is disabled in isolated test stores. Vite dev and preview both
+provide the same-origin endpoint. The job requires Node 22.18 or newer and the
+PC to remain awake. Blender must stay available until the snapshot is captured;
+the remainder runs independently from the open artist scene.
+
 Each parameter mark stores its Blender source anchors and a timing-independent
 camera configuration. Moving the source keyframe or camera marker and re-exporting updates
 the mark boundary and end of the previous segment. The renderer holds the mark's

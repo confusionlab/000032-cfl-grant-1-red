@@ -20,6 +20,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--source', required=True)
 p.add_argument('--output', required=True)
 p.add_argument('--marks-only', action='store_true')
+p.add_argument('--include-edit-range', action='store_true', help='In this isolated copy, evaluate every source frame consumed by 00_EDIT, including held tails beyond scene playback bounds')
 p.add_argument('--refresh-configurations', action='store_true', help='Upgrade matching existing inputs with durable identities, without rendering')
 p.add_argument('--presets', help='Saved custom-paint-camera-presets/2 JSON, matched by source anchor')
 a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
@@ -33,6 +34,20 @@ sys.path.insert(0, str(Path(__file__).parent))
 from render_context import use_render_branches
 from camera_marks import discover_scene_marks, match_configuration_preset
 use_render_branches(bpy)
+
+if a.include_edit_range:
+    edit = bpy.data.scenes.get('00_EDIT')
+    if edit and edit.sequence_editor:
+        for strip in edit.sequence_editor.strips:
+            if strip.type == 'SCENE' and not strip.mute:
+                scene = strip.scene
+                source_start = scene.frame_start + strip.animation_offset_start
+                lo = int(source_start + strip.frame_final_start - strip.frame_start)
+                hi = int(source_start + strip.frame_final_end - 1 - strip.frame_start)
+                # Preserve the source-start mapping before extending bounds.
+                if lo < scene.frame_start:
+                    raise ValueError('Edit uses frames before scene start: ' + strip.name)
+                scene.frame_end = max(scene.frame_end, hi)
 
 plans = []
 for scene in bpy.data.scenes:

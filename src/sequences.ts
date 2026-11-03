@@ -1,8 +1,8 @@
 import * as T from "three";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
-import type { Settings, Shot } from "./model";
+import type { Settings, Shot } from "./model.ts";
 import { parseSourceTopology } from "./nativeContours.ts";
-import type {ParameterMark} from './camera-marks';
+import type {ParameterMark} from './camera-marks.ts';
 
 export interface SequenceFrame {
   frame: number;

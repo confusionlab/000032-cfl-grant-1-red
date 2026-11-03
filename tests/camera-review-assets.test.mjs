@@ -14,7 +14,7 @@ test('private camera export links contiguous source marks to matching evaluated 
     assert.deepEqual(shot.parameterMark.frameRange, shot.frameRange);
     assert.equal(shot.parameterMark.interpolation, 'CONSTANT');
     assert.ok(shot.frame >= shot.frameRange[0] && shot.frame <= shot.frameRange[1]);
-    for (const field of ['geometry','lighting']) assert.match(shot[field], /^inputs\/[\d-]+\/[\w-]+\.(bin|exr)$/);
+    for (const field of ['geometry','lighting']) assert.match(shot[field], /^(?:imports\/[a-f0-9-]{36}\/)?inputs\/[\d-]+\/[\w-]+\.(bin|exr)$/);
     let vertices = 0;
     for (const part of shot.parts) { assert.equal(part.offset, vertices); assert.equal(part.vertices % 3, 0); vertices += part.vertices; }
     assert.equal(statSync(new URL(shot.geometry, root)).size, vertices * 6 * 4);

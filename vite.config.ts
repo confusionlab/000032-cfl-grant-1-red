@@ -3,8 +3,9 @@ import { resolve } from "node:path";
 import { tailnetHosts } from './tools/tailnet-hosts.mjs';
 import { projectStoragePlugin } from './tools/project-store.mjs';
 import { geometryCachePlugin } from './tools/geometry-cache.mjs';
+import { blenderRefreshPlugin } from './tools/blender-refresh.mjs';
 export default defineConfig({
-  plugins:[projectStoragePlugin(),geometryCachePlugin(),{
+  plugins:[projectStoragePlugin(),geometryCachePlugin(),blenderRefreshPlugin(),{
     name:'manual-refresh-source-invalidation',
     configureServer(server){
       const source=resolve('src').replaceAll('\\','/')+'/';

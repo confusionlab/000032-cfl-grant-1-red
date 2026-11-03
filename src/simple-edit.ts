@@ -1,6 +1,6 @@
 import {parseSequenceManifest, type Sequence, type SequenceFrame, type SequenceManifest} from './sequences.ts';
 import {validateConfiguration,type ParameterMark} from './camera-marks.ts';
-import type {Settings} from './model';
+import type {Settings} from './model.ts';
 
 export interface EditClip {
   name:string; scene:string; start:number; endExclusive:number; frameStart:number;

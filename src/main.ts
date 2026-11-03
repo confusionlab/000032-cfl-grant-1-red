@@ -9,6 +9,7 @@ import {ProjectSync,type SaveStatus} from './project-sync';
 import {cameraRecords,profileKey,type ProjectSnapshot,type StudioPreferences} from './project-state';
 import {stableStringify} from './camera-marks';
 import {copyLayerProperties,presetWithLayerProperties} from './layer-properties';
+import {installBlenderRefresh} from './blender-refresh';
 
 import {
   type Shot,
@@ -584,6 +585,7 @@ async function start() {
     $("#loading").classList.add("hidden");
     for (const id of ["#save-settings", "#export"])
       $<HTMLButtonElement>(id).disabled = false;
+    installBlenderRefresh({project:projectSync,flush:()=>{window.clearTimeout(editTimer);apply();saveStudioPreferences();},freeze:()=>animation?.freeze()});
     $("#canvas-wrap").style.aspectRatio = String(engine.aspect);
 
     if(new URLSearchParams(location.search).get('diagnostic')==='visibility'){
