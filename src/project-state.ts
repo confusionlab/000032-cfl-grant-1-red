@@ -1,5 +1,6 @@
 import { parseCameraStyles, type CameraStyle } from "./camera-styles.ts";
 import { parsePreset, type Preset, type Control } from "./model.ts";
+import {STUDIO_RENDER_WIDTH} from './render-policy.ts';
 
 export interface ProjectRecord {
   version: number;
@@ -94,8 +95,9 @@ export function validateProjectValue(
     return {
       activeLayer: p.activeLayer,
       scope: p.scope,
-      quality: p.quality,
-      density: p.density,
+      // Accept older clients' preferences without restoring reduced previews.
+      quality: STUDIO_RENDER_WIDTH,
+      density: 'render',
       view: p.view,
       input:p.input??'sequence',
       ...(p.resolutionDefault==='4k/1'?{resolutionDefault:p.resolutionDefault}:{}),

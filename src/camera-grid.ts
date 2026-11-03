@@ -28,7 +28,6 @@ export class CameraGrid {
       select: (index: number) => void;
       request: (
         mark: PreviewMark,
-        width: number,
       ) => Promise<{ key: string; render: () => Promise<Blob> }>;
     },
   ) {
@@ -130,7 +129,6 @@ export class CameraGrid {
     this.root.dataset.columns = String(this.columns);
     this.root.style.setProperty("--camera-columns", String(this.columns));
     this.sizeCards();
-    this.refresh();
   }
   show(active: boolean) {
     this.active = active;
@@ -160,8 +158,8 @@ export class CameraGrid {
     for (const i of this.visible) this.pending.add(i);
     void this.pump();
   }
-  async cachedPreview(mark: PreviewMark, width: number) {
-    const request = await this.hooks.request(mark, width);
+  async cachedPreview(mark: PreviewMark) {
+    const request = await this.hooks.request(mark);
     return this.cache.get(request.key);
   }
   private async pump() {
@@ -177,10 +175,7 @@ export class CameraGrid {
         if (!card || !this.visible.has(i)) continue;
         const revision = card.revision;
         try {
-          const request = await this.hooks.request(
-            card.mark,
-            this.columns === 1 ? 1280 : 640,
-          );
+          const request = await this.hooks.request(card.mark);
           if (revision !== card.revision || this.cards[i] !== card || !this.active || !this.visible.has(i)) continue;
           if (card.key === request.key) continue;
           card.button.dataset.state = "loading";

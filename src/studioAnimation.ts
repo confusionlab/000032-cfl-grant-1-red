@@ -16,6 +16,7 @@ import type {ProjectSync} from './project-sync';
 import type {CameraLayout,CameraSelection,StudioPreferences} from './project-state';
 import {GeometryCache,geometrySeedRequests,geometryIdentity,arrayHash,artifactKey} from './geometry-cache';
 import {pathSettings,decodeStrokePaths} from './stroke-path-cache';
+import {STUDIO_RENDER_WIDTH, studioRenderSamples} from './render-policy';
 
 export function installAnimationStudio(
   engine: PaintEngine,
@@ -69,7 +70,7 @@ export function installAnimationStudio(
   let columns=3;
   const geometryCache=new GeometryCache();
   let calculating=false,cancelCalculation=false;
-  $('#camera-layout').insertAdjacentHTML('beforeend','<button id="calculate-paths" title="After exporting Blender camera inputs, prepare stroke paths for every camera point and preview size">Calculate paths</button><button id="cancel-paths" class="hidden">Stop calculation</button><span id="path-status" role="status" aria-live="polite"></span>');
+  $('#camera-layout').insertAdjacentHTML('beforeend','<button id="calculate-paths" title="After exporting Blender camera inputs, prepare full-resolution stroke paths for every camera point">Calculate paths</button><button id="cancel-paths" class="hidden">Stop calculation</button><span id="path-status" role="status" aria-live="polite"></span>');
   const settingsFor=(preset:Preset)=>engine.shot.layers.map(l=>({role:l.id,settings:resolveSettings(preset.global,engine.shot.profiles[l.profile],preset.scene,preset.layers[l.name])}));
   const sourceFrame=(profile:Sequence,frame:SequenceFrame)=>({...frame,parts:frame.parts.map(p=>({...p,role:profile.appearance==='original-demo/1'&&p.name==='combined'?2:p.role}))});
   async function prepareFrame(libraryAssets:AnimationAssets,profile:Sequence,frame:SequenceFrame,resolution:number[],preset:Preset,quality:boolean,width=engine.canvas.width){
@@ -88,7 +89,7 @@ export function installAnimationStudio(
     const marks=previewMarks();if(!marks||!assets||calculating)return;
     hooks.flush();calculating=true;cancelCalculation=false;
     $<HTMLButtonElement>('#calculate-paths').disabled=true;$('#cancel-paths').classList.remove('hidden');
-    const quality=engine.renderQuality,outputWidth=engine.canvas.width,libraryAssets=assets,before=geometryCache.stats.writeFailures;
+    const libraryAssets=assets,before=geometryCache.stats.writeFailures;
     const jobs=marks.map((mark,i)=>{const profile=profileFor(mark);return {mark,frame:selected!.frames[i],profile,preset:structuredClone(hooks.presetFor(profile))};});
     let done=0;let paint:PaintEngine|undefined;
     try{
@@ -96,21 +97,19 @@ export function installAnimationStudio(
         if(cancelCalculation)break;
         $('#path-status').textContent=`Calculating paths · ${done+1}/${jobs.length}`;
         await new Promise(resolve=>setTimeout(resolve,0));
-        for(const width of new Set([640,1280,outputWidth])){
-          const variants=settingsFor(preset).some(l=>l.settings['Random Seed Per Frame'])&&frame.frame!==mark.source.frame?[frame,mark.source]:[frame];
-          for(const cacheFrame of variants){
+        const width=STUDIO_RENDER_WIDTH;
+        const variants=settingsFor(preset).some(l=>l.settings['Random Seed Per Frame'])&&frame.frame!==mark.source.frame?[frame,mark.source]:[frame];
+        for(const cacheFrame of variants){
           if(cancelCalculation)break;
-          const qualityForWidth=width===outputWidth?quality:true;
-          const result=await prepareFrame(libraryAssets,profile,cacheFrame,mark.source.resolution,preset,qualityForWidth,width);
+          const result=await prepareFrame(libraryAssets,profile,cacheFrame,mark.source.resolution,preset,true,width);
           if(result.paths.size===engine.shot.layers.length){result.lighting.dispose();result.pigmentLighting?.dispose();result.transmissionLighting?.dispose();continue;}
           if(!paint){paint=new PaintEngine(document.createElement('canvas'),structuredClone(engine.shot));paint.suspendPreview=true;paint.renderMode='source';await paint.load(()=>{});await paint.loadOriginalCanvas();}
           for(const layer of paint.shot.layers){paint.updateLayer(layer.name,resolveSettings(preset.global,paint.shot.profiles[layer.profile],preset.scene,preset.layers[layer.name]));paint.setLayerVisible(layer.name,true);}
-          paint.renderQuality=qualityForWidth;paint.resize(width);
+          paint.renderQuality=true;paint.resize(width);
           paint.setSequenceFrame(sourceFrame(profile,cacheFrame),result.data,result.lighting,profile.fps,mark.source.resolution,result.occluder,result.pigmentLighting,result.seedTriangles,result.topology,result.transmissionLighting,result.prepared);
           paint.useCachedPaths(result.paths);paint.setMode('paint');
           const beforePaths=paint.pathStats.calculations;paint.render(false);geometryCache.stats.pathCalculations+=paint.pathStats.calculations-beforePaths;
           for(const [name,buffer] of paint.captureStrokePaths())if(!result.paths.has(name))await geometryCache.putArtifact(result.pathKeys.get(name)!,buffer);
-          }
         }
         if(cancelCalculation)break;done++;
       }
@@ -145,20 +144,21 @@ export function installAnimationStudio(
   function clearQuickPreview(){const image=$<HTMLImageElement>('#camera-fast-preview');image.classList.add('hidden');image.removeAttribute('src');if(quickPreviewUrl)URL.revokeObjectURL(quickPreviewUrl);quickPreviewUrl=undefined;}
   async function showQuickPreview(mark:PreviewMark,revision:number){
     if(gridMode||engine.renderMode!=='paint')return;
-    try{for(const width of [1280,640]){
-      const blob=await grid.cachedPreview(mark,width);
+    try{
+      const blob=await grid.cachedPreview(mark);
       if(revision!==seekVersion||!active||!seeking||gridMode||engine.renderMode!=='paint')return;
-      if(!blob)continue;
+      if(!blob)return;
       clearQuickPreview();quickPreviewUrl=URL.createObjectURL(blob);
       const image=$<HTMLImageElement>('#camera-fast-preview');image.src=quickPreviewUrl;image.classList.remove('hidden');
-      $('#canvas-wrap').style.aspectRatio=String(mark.source.resolution[0]/mark.source.resolution[1]);fastPreviewHits++;break;
-    }}catch{/* a missing cached raster never blocks the live renderer */}
+      $('#canvas-wrap').style.aspectRatio=String(mark.source.resolution[0]/mark.source.resolution[1]);fastPreviewHits++;
+    }catch{/* a missing cached raster never blocks the live renderer */}
   }
   let thumbnailEngine:Promise<PaintEngine>|undefined;
-  const grid=new CameraGrid($('#camera-grid'),{select:i=>{pause();void seek(i);},request:async(mark,width)=>{
+  const grid=new CameraGrid($('#camera-grid'),{select:i=>{pause();void seek(i);},request:async(mark)=>{
     const profile=profileFor(mark),preset=hooks.presetFor(profile),libraryAssets=assets!;
     const frame=mark.source;
-    const key=await previewKey({appearance:profile.appearance,frame:{...frame,parameterMark:undefined,frameRange:undefined},preset,width,samples:4});
+    const width=STUDIO_RENDER_WIDTH,samples=studioRenderSamples(profile.appearance);
+    const key=await previewKey({appearance:profile.appearance,frame:{...frame,parameterMark:undefined,frameRange:undefined},preset,width,samples});
     return {key,render:async()=>{
       thumbnailEngine??=(async()=>{
         const paint=new PaintEngine(document.createElement('canvas'),structuredClone(engine.shot));
@@ -171,7 +171,7 @@ export function installAnimationStudio(
       for(const layer of paint.shot.layers){paint.updateLayer(layer.name,resolveSettings(preset.global,paint.shot.profiles[layer.profile],preset.scene,preset.layers[layer.name]));paint.setLayerVisible(layer.name,!preset.hiddenLayers?.includes(layer.name));}
       paint.setSequenceFrame(sourceFrame(profile,frame),result.data,result.lighting,frame.fps,frame.resolution,result.occluder,result.pigmentLighting,result.seedTriangles,result.topology,result.transmissionLighting,result.prepared);
       paint.useCachedPaths(result.paths);
-      try{return await paint.exportPng(width,4,false);}catch(error){if(paint.renderer.getContext().isContextLost()){paint.dispose();thumbnailEngine=undefined;}throw error;}
+      try{return await paint.exportPng(width,samples,false);}catch(error){if(paint.renderer.getContext().isContextLost()){paint.dispose();thumbnailEngine=undefined;}throw error;}
     }};
   }});
   grid.setColumns(columns);

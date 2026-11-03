@@ -8,6 +8,7 @@ import { gunzipSync } from "node:zlib";
 import { ProjectStore, projectStoragePlugin } from "../tools/project-store.mjs";
 import { ProjectSync } from "../src/project-sync.ts";
 import { parsePreset } from "../src/model.ts";
+import { validateProjectValue } from "../src/project-state.ts";
 const controls = [
   { label: "Seed", type: "NodeSocketInt", min_value: 0, max_value: 100 },
 ];
@@ -19,6 +20,18 @@ const preset = (seed) => ({
   hiddenLayers: [],
 });
 const key = "profile/white-world";
+test('legacy reduced previews normalize to fixed 4K render settings without losing UI selection', () => {
+  for (const quality of [1280, 1920, 2560, 4096]) {
+    const preferences = validateProjectValue('ui/studio', {
+      activeLayer: 'Red', scope: 'LAYER', quality, density: 'viewport',
+      view: 'paint', input: 'sequence', resolutionDefault: '4k/1',
+    }, controls, ['Red']);
+    assert.equal(preferences.quality, 4096);
+    assert.equal(preferences.density, 'render');
+    assert.equal(preferences.activeLayer, 'Red');
+    assert.equal(preferences.scope, 'LAYER');
+  }
+});
 const operation = (seed, expectedVersion = 0) => ({
   key,
   expectedVersion,

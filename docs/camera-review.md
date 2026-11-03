@@ -256,15 +256,16 @@ kept instead of overwritten by startup defaults.
 
 Grid painting is lazy, prioritizes the selected/visible cards, and uses one
 separate paint renderer with the real original atlas and evaluated source inputs.
-Thumbnails use four film samples at 640 px, or 1280 px in one-column view. They
-are previews; the existing 4K export retains its own sample quality. No reference
+Grid images always render at the same 4096 px width and film sample count as
+the 4K PNG export (16 samples, or 64 for original-demo inputs). Column count only
+changes CSS fitting; one column fits the complete image without cropping. No reference
 PNG or Blender final render supplies thumbnail pixels.
 
 ### Calculate paths
 
 After exporting updated Blender camera inputs and refreshing the Studio, click
-**Calculate paths**. This prepares every camera point at 640 px, 1280 px and the
-current preview width. It captures the evaluated GPU stroke states, visible
+**Calculate paths**. This prepares every camera point at the fixed 4096 px
+render width and render density. It captures the evaluated GPU stroke states, visible
 instance order and ribbon paths using the real source inputs and current paint
 settings. It does not change the live Blender scene or export new source inputs.
 Progress and a **Stop calculation** button remain available. Paint styles are
@@ -286,7 +287,8 @@ those calculations run in a worker. Existing Simple Blender exports work
 without requiring topology files. Shader rasterization, source-buffer uploads
 and final painting still run on the viewing device.
 
-Raster caching uses 32 MiB of memory and up to 96 MiB/192 IndexedDB entries.
+Full-resolution raster caching uses 64 MiB of memory and up to 512 MiB/192
+IndexedDB entries, keeping the camera set reusable at 4K.
 Offscreen image URLs are released. Keys include the versioned source inputs,
 camera/sample data, complete style, visibility, size and quality, so editing a
 style or re-exporting inputs cannot reuse old pixels. Cached thumbnails can
@@ -301,9 +303,10 @@ PC is unavailable. Timing sync still requires a Blender source re-export.
 
 The main Studio opens only Simple Blender's full `00_EDIT`. Demo libraries,
 individual source scenes, animation/glTF import and Compare are no longer Studio
-options. Paint/Source and Timeline/Grid remain. Preview resolution defaults to
-4K (4096 px wide), including a one-time upgrade of the old 1920 px default;
-subsequent resolution choices are saved with the project.
+options. Paint/Source and Timeline/Grid remain. All Studio previews, cached
+seek images and PNG exports use fixed 4K (4096 px wide) and render density.
+Resolution/density selectors and modifier-key export size overrides are removed.
+Legacy preferences are accepted but normalized to full render resolution/density.
 
 With the real private camera inputs present, start an isolated test store:
 

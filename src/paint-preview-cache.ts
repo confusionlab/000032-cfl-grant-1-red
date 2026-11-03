@@ -9,8 +9,8 @@ export class PaintPreviewCache {
   readonly diskBudget: number;
   readonly maxEntries: number;
   constructor(
-    memoryBudget = 32 * 1024 * 1024,
-    diskBudget = 96 * 1024 * 1024,
+    memoryBudget = 64 * 1024 * 1024,
+    diskBudget = 512 * 1024 * 1024,
     maxEntries = 192,
   ) {
     this.memoryBudget = memoryBudget;
