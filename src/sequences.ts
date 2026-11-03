@@ -53,6 +53,9 @@ export interface SequenceManifest {
   shots: Sequence[];
 }
 const finite = (x: unknown) => typeof x === "number" && Number.isFinite(x);
+// The current full-detail Running crowd export reaches 549 MiB. Keep geometry
+// bounded separately from lighting, and outside the much smaller resident cache.
+export const sourceGeometryLimit = 1024 * 1024 * 1024;
 export function assetPath(path: unknown): string {
   if (
     typeof path !== "string" ||
@@ -223,7 +226,7 @@ export function parseSequenceManifest(value: unknown): SequenceManifest {
   };
 }
 export function validateFrameGeometry(frame: SequenceFrame, data: ArrayBuffer) {
-  if (data.byteLength % 24 || data.byteLength > 256 * 1024 * 1024)
+  if (data.byteLength % 24 || data.byteLength > sourceGeometryLimit)
     throw new Error("Invalid or oversized source geometry.");
   const ranges = [...frame.parts].sort((a, b) => a.offset - b.offset);
   let end = 0;
@@ -347,7 +350,8 @@ export class AnimationAssets {
     const request=(async()=>{
       this.stats.reads++;
       const data=await this.read(path);
-      if(data.byteLength>256*1024*1024)throw new Error('Animation asset exceeds the 256 MiB limit.');
+      const limit=path.endsWith('.bin')?sourceGeometryLimit:256*1024*1024;
+      if(data.byteLength>limit)throw new Error('Animation asset exceeds its size limit.');
       if(epoch===this.epoch&&data.byteLength<=this.budget){
         while(this.bytes+data.byteLength>this.budget&&this.cache.size){const key=this.cache.keys().next().value!;this.bytes-=this.cache.get(key)!.byteLength;this.cache.delete(key);}
         this.cache.set(path,data);this.bytes+=data.byteLength;

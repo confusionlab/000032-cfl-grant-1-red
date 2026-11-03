@@ -8,7 +8,7 @@ import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {defaultProjectDirectory} from './project-store.mjs';
 import {buildEditPreview} from '../src/simple-edit.ts';
-import {parseSequenceManifest} from '../src/sequences.ts';
+import {parseSequenceManifest,sourceGeometryLimit} from '../src/sequences.ts';
 
 const running=s=>['snapshotting','exporting','validating'].includes(s?.phase);
 const uuid=/^[a-f0-9-]{36}$/;
@@ -49,6 +49,7 @@ export async function validateRefresh(staging,projectRoot,prefix){
    if(!shot[key])continue;
    const asset=shot[key];if(!/^[\w./-]+$/.test(asset)||asset.split('/').some(p=>p==='..'||!p)||path.isAbsolute(asset))throw Error('Unsafe exported asset path.');
    const info=await fs.stat(path.join(staging,asset));if(!info.isFile()||!info.size)throw Error('An exported input is missing or empty.');
+   if(info.size>(key==='geometry'?sourceGeometryLimit:256*1024*1024))throw Error('An exported input exceeds the supported size.');
    if(key==='geometry'&&info.size!==shot.parts.reduce((sum,p)=>sum+p.vertices*24,0))throw Error('Exported geometry is incomplete.');
    shot[key]=prefix+asset;
   }
