@@ -12,6 +12,7 @@ const scrubOnly=process.argv.includes('--scrub-only');
 const previewOnly=process.argv.includes('--preview-only');
 const mainLayerOnly=process.argv.includes('--main-layer-only');
 const cameraClipOnly=process.argv.includes('--camera-clip-only');
+const handBleedOnly=process.argv.includes('--hand-bleed-only');
 const persistenceInfo = await (
   await fetch(new URL("/api/project-state", url))
 ).json();
@@ -289,6 +290,27 @@ async function testMainCharacters(){
   await evaluate('delete window.mainLayerHash');
   await setInput('#parameter-mark','0','change');await waitIndex(0);
 }
+async function testHandBleed(){
+  await setInput('#parameter-mark','29','change');await waitIndex(29);
+  const settled=()=>until(()=>evaluate('customPaint.engine.previewSettled'),'pigment preview settled',180000);
+  await settled();assert.equal(await evaluate('customPaint.engine.handBleed.sourceFrame'),1312);
+  assert.equal(await evaluate('document.querySelector("#hand-bleed-preview").classList.contains("hidden")'),false);
+  await evaluate(`window.bleedPathHash=async()=>{const paths=customPaint.engine.captureStrokePaths();return Promise.all([...paths].map(async([name,data])=>[name,[...new Uint8Array(await crypto.subtle.digest('SHA-256',data))].join(',')]));};`);
+  const paths=await evaluate('bleedPathHash()'),stats=await evaluate('JSON.stringify([customPaint.engine.geometryStats,customPaint.engine.pathStats])');
+  const captures=[];
+  for(const frame of [685,710,745,797,810,826]){
+    await setInput('#hand-bleed-frame',String(frame));await settled();
+    assert.deepEqual(await evaluate('bleedPathHash()'),paths,`source ${frame}: exact paths preserved`);
+    assert.equal(await evaluate('JSON.stringify([customPaint.engine.geometryStats,customPaint.engine.pathStats])'),stats);
+    await evaluate(`(()=>{const e=customPaint.engine,c=document.createElement('canvas');c.width=e.canvas.width;c.height=e.canvas.height;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(e.canvas,0,0);window.bleedCaptures??=[];window.bleedCaptures.push(x.getImageData(0,0,c.width,c.height).data);})()`);
+    await screenshot('hand-bleed-'+frame);captures.push(frame);
+  }
+  const result=await evaluate(`(()=>{const a=bleedCaptures[0],peak=bleedCaptures[3],end=bleedCaptures[5];let changed=0,restoredMax=0;for(let i=0;i<a.length;i++){if(Math.abs(a[i]-peak[i])>1)changed++;restoredMax=Math.max(restoredMax,Math.abs(a[i]-end[i]));}return {changed,restoredMax};})()`);
+  assert.ok(result.changed>1000,'bleed visibly recolors Red');assert.ok(result.restoredMax<=1,'826 restores original pigment');
+  await click('#hand-bleed-reset');await settled();assert.equal(await evaluate('customPaint.engine.handBleedPreviewFrame===undefined'),true);
+  check('source-frame growth/recovery recolors whole strokes while exact paths and calculation counts remain unchanged',{captures,...result});
+  await evaluate('delete window.bleedCaptures;delete window.bleedPathHash');
+}
 try {
   const port = await until(async () => {
     try {
@@ -357,6 +379,7 @@ try {
   assert.equal(await evaluate('customPaint.engine.canvas.width'), 4096);
   assert.equal(await evaluate('document.querySelectorAll(".brand,.crumb,[data-view=compare],#reference,#input-mode,#animation-library,#demo-scene,#load-animation,#import,#motion-test").length'), 0);
   check('simplified Studio opens only the full Simple Blender edit at 4K');
+  if(handBleedOnly)await testHandBleed();
   if(cameraClipOnly){
     const review=await(await fetch(new URL('/camera-review/review.json',url))).json();
     const sourceBefore=createHash('sha256').update(await fs.readFile(review.source)).digest('hex');
@@ -405,9 +428,9 @@ try {
     await screenshot('camera-clip-complete');
   }
   if(mainLayerOnly)await testMainCharacters();
-  if(!previewOnly&&!mainLayerOnly&&!cameraClipOnly)await testTimelineScrub();
-  if(!scrubOnly&&!mainLayerOnly&&!cameraClipOnly)await testAccuratePreview();
-  if(!scrubOnly&&!previewOnly&&!mainLayerOnly&&!cameraClipOnly){
+  if(!previewOnly&&!mainLayerOnly&&!cameraClipOnly&&!handBleedOnly)await testTimelineScrub();
+  if(!scrubOnly&&!mainLayerOnly&&!cameraClipOnly&&!handBleedOnly)await testAccuratePreview();
+  if(!scrubOnly&&!previewOnly&&!mainLayerOnly&&!cameraClipOnly&&!handBleedOnly){
   assert.equal(await evaluate('document.querySelector(\'[data-key="Distance Stroke Scale"]\').value'), '0');
   const distanceBase=await evaluate('customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0)');
   await setInput('[data-key="Distance Stroke Scale"]','1');

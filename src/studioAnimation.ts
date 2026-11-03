@@ -37,6 +37,10 @@ export function installAnimationStudio(
   const $ = <E extends HTMLElement>(s: string) => document.querySelector<E>(s)!;
   $('.workbench').insertAdjacentHTML('beforeend','<section id="edit-marks" class="hidden" aria-label="Scene clips and parameter marks"><div id="edit-clips"></div><div id="mark-track" aria-label="Camera cuts on the edit"></div><div class="mark-navigation"><button id="mark-prev">Previous mark</button><select id="parameter-mark" aria-label="Camera parameter mark"></select><button id="mark-next">Next mark</button></div><div id="mark-info"></div></section>');
   $('.stage').insertAdjacentHTML('afterend','<section id="camera-grid" class="camera-grid hidden" aria-label="Camera point grid"></section>');
+  $('#mark-info').insertAdjacentHTML('afterend','<div id="hand-bleed-preview" class="hidden"><label>Bleed timing preview · held pose <input id="hand-bleed-frame" aria-label="Hand bleed source frame" type="range" min="685" max="826" step="1"><output id="hand-bleed-frame-label"></output></label><button id="hand-bleed-reset">Use frame timing</button></div>');
+  const bleedSlider=$<HTMLInputElement>('#hand-bleed-frame');
+  bleedSlider.oninput=()=>{clearQuickPreview();engine.setHandBleedPreviewFrame(Number(bleedSlider.value));$('#hand-bleed-frame-label').textContent=`Source ${bleedSlider.value}`;};
+  $('#hand-bleed-reset').onclick=()=>{clearQuickPreview();engine.setHandBleedPreviewFrame();$('#hand-bleed-frame-label').textContent=`Source ${engine.handBleed?.sourceFrame} · actual frame timing`;};
   $('#canvas-wrap').insertAdjacentHTML('beforeend','<img id="camera-fast-preview" class="hidden" alt="Cached browser paint preview while the frame loads">');
   $('.toolbar').insertAdjacentHTML('beforeend','<div id="camera-layout" class="camera-layout hidden"><div class="segmented" aria-label="Camera view"><button id="camera-timeline" aria-pressed="true" class="active">Timeline</button><button id="camera-grid-view" aria-pressed="false">Grid</button></div><label id="camera-columns-label" class="hidden">Columns <input id="camera-columns" type="number" aria-label="Grid columns" min="1" max="6" value="3"></label><button id="camera-copy" title="Copy all paint settings · Ctrl/Cmd+C">Copy style</button><button id="camera-paste" title="Paste paint settings · Ctrl/Cmd+V">Paste style</button><span id="camera-style-status" role="status" aria-live="polite"></span></div>');
   $("#export").insertAdjacentHTML(
@@ -190,7 +194,7 @@ export function installAnimationStudio(
   let rasterWrites=0,capturedRevision=-1,storedRevision=-1,captureTimer:number|undefined;
   async function cacheSettledPreview(){
     const revision=engine.previewRevision,mark=previewMarks()?.[index],frameIndex=index,seek=seekVersion;
-    const valid=()=>engine.previewSettled&&!seeking&&revision===engine.previewRevision&&frameIndex===index&&seek===seekVersion;
+    const valid=()=>engine.handBleedPreviewFrame===undefined&&engine.previewSettled&&!seeking&&revision===engine.previewRevision&&frameIndex===index&&seek===seekVersion;
     if(!mark||!valid()||capturedRevision===revision)return;
     capturedRevision=revision;
     try{
@@ -359,6 +363,8 @@ export function installAnimationStudio(
       index = t.index;
       syncSelection();
       const mark=previewMarks()?.[index];
+      $('#hand-bleed-preview').classList.toggle('hidden',!frame.handBleed);
+      if(frame.handBleed){bleedSlider.min=String(frame.handBleed.start);bleedSlider.max=String(frame.handBleed.end);bleedSlider.value=String(Math.max(frame.handBleed.start,Math.min(frame.handBleed.end,frame.handBleed.sourceFrame)));$('#hand-bleed-frame-label').textContent=`Source ${frame.handBleed.sourceFrame} · actual frame timing`;}
       hooks.project?.set('ui/selection',{library:'simple',scene:t.sequence.id,index,...(mark?{markId:mark.source.parameterMark.markId,cameraId:mark.source.parameterMark.cameraId}:{})});
       if(mark){
         grid.select(index);

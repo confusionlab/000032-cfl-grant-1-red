@@ -763,3 +763,6 @@ input {
 @media(max-width:650px){.camera-grid {gap:6px;padding:8px;}.camera-card-caption {padding:6px;}.camera-card-caption strong {font-size:10px;}.camera-layout {gap:5px;}.camera-layout button {padding:5px 7px;font-size:11px;}#mark-info {font-size:10px;}}
 @media(max-width:650px){.workbench:has(.camera-grid:not(.hidden)) {height:calc(100dvh - 120px);min-height:540px;}}
 #camera-clip-status { padding: 7px 12px; font-size: 12px; color: var(--muted, #aeb1b4); }
+#hand-bleed-preview {padding:6px 12px;font-size:12px;display:flex;gap:12px;align-items:center;}
+#hand-bleed-preview label {display:flex;gap:10px;align-items:center;flex:1;}
+#hand-bleed-frame {flex:1;min-width:100px;accent-color:#cc8b63;}

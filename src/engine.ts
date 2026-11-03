@@ -39,6 +39,7 @@ import {encodeGeometry} from './geometry-data';
 import {appearanceOnly,decodeStrokePaths} from './stroke-path-cache';
 import {STUDIO_RENDER_SAMPLES} from './render-policy';
 import {isBlackMainCharacter} from './paint-roles';
+import {handBleedAt,type HandBleed} from './hand-bleed';
 
 type Uniforms = Record<string, T.IUniform>;
 const uniform = (value: unknown) => ({ value });
@@ -178,6 +179,7 @@ class StrokeLayer {
     geometry.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
     geometry.setIndex(indices);
     const uniforms: Uniforms = {
+      ...engine.handBleedUniforms,
       uState0: uniform(this.state.textures[0]),
       uOriginal:this.uniforms.uOriginal,
       uNativeNear:uniform(.1),
@@ -523,6 +525,21 @@ class StrokeLayer {
 }
 
 export class PaintEngine {
+  handBleed:HandBleed|undefined;
+  handBleedPreviewFrame:number|undefined;
+  readonly handBleedUniforms={uBleedLabels:uniform(null),uBleedCenter:uniform(new T.Vector3()),uBleedRadius:uniform(0),uBleedFeather:uniform(1),uBleedStrength:uniform(0)};
+  setHandBleedPreviewFrame(frame?:number){
+    if(frame!==undefined&&!Number.isFinite(frame))throw Error('Invalid hand-bleed preview frame.');
+    this.handBleedPreviewFrame=frame;this.requestRender();
+  }
+  private syncHandBleed(){
+    const u=this.handBleedUniforms,effect=this.handBleed;
+    u.uBleedLabels.value=this.labels;
+    if(!effect){u.uBleedStrength.value=0;return;}
+    const phase=handBleedAt(effect,this.handBleedPreviewFrame??effect.sourceFrame);
+    (u.uBleedCenter.value as T.Vector3).fromArray(effect.center).applyMatrix4(this.camera.matrixWorldInverse);
+    u.uBleedRadius.value=phase.radius;u.uBleedFeather.value=phase.feather;u.uBleedStrength.value=phase.strength;
+  }
   readonly geometryStats={preparedFrames:0,contourBuilds:0,seedBuilds:0,seedUploads:0};
   readonly pathStats={calculations:0,restores:0};
   cachedPaths=new Map<string,ReturnType<typeof decodeStrokePaths>>();
@@ -575,7 +592,7 @@ export class PaintEngine {
   normalTarget: T.WebGLRenderTarget;
   sourceDepthTarget=new T.WebGLRenderTarget(1,1,{type:T.FloatType,minFilter:T.NearestFilter,magFilter:T.NearestFilter});
   originalWinnerTarget=new T.WebGLRenderTarget(1,1,{type:T.FloatType,count:4,minFilter:T.NearestFilter,magFilter:T.NearestFilter});
-  private originalResolveMaterial=material(fullscreenVertex,originalResolveFragment,{uNative0:uniform(this.originalWinnerTarget.textures[0]),uNative1:uniform(this.originalWinnerTarget.textures[1]),uNative2:uniform(this.originalWinnerTarget.textures[2]),uNative3:uniform(this.originalWinnerTarget.textures[3]),uColor:uniform(null),uBrush:uniform(null),uNativeVariation:uniform(Array.from({length:4},()=>new T.Vector4())),uNativeAppearance:uniform(Array.from({length:4},()=>new T.Vector4())),uProjection:uniform(new T.Vector2()),uJitter:uniform(this.jitter),uResolution:uniform(new T.Vector2()),uDebug:uniform(0),uAlphaSample:uniform(0)});
+  private originalResolveMaterial=material(fullscreenVertex,originalResolveFragment,{...this.handBleedUniforms,uNative0:uniform(this.originalWinnerTarget.textures[0]),uNative1:uniform(this.originalWinnerTarget.textures[1]),uNative2:uniform(this.originalWinnerTarget.textures[2]),uNative3:uniform(this.originalWinnerTarget.textures[3]),uColor:uniform(null),uBrush:uniform(null),uNativeVariation:uniform(Array.from({length:4},()=>new T.Vector4())),uNativeAppearance:uniform(Array.from({length:4},()=>new T.Vector4())),uProjection:uniform(new T.Vector2()),uJitter:uniform(this.jitter),uResolution:uniform(new T.Vector2()),uDebug:uniform(0),uAlphaSample:uniform(0)});
   private sourceDepthMaterial=new T.ShaderMaterial({vertexShader:'varying float z;void main(){vec4 p=modelViewMatrix*vec4(position,1.);z=-p.z;gl_Position=projectionMatrix*p;}',fragmentShader:'varying float z;void main(){gl_FragColor=vec4(z,0.,0.,1.);}',side:T.DoubleSide});
   paintTarget: T.WebGLRenderTarget;
   coverageTarget: T.WebGLRenderTarget;
@@ -947,6 +964,7 @@ export class PaintEngine {
   clearSourcePreview(){this.sourcePreview=null;}
   /** Evaluated raw source geometry, including GN animation, never painted data. */
   setSequenceFrame(frame:SequenceFrame,data:Float32Array,lighting:T.Texture,fps:number,resolution=this.shot.resolution,occluder:Float32Array|null=null,pigmentLighting:T.Texture|null=null,seedTriangles:Uint32Array|null=null,topology:SourceTopology[]|null=null,transmissionLighting:T.Texture|null=null,prepared?:PreparedGeometry){
+    this.handBleed=frame.handBleed;this.handBleedPreviewFrame=undefined;
     this.clearSourcePreview();
     this.cachedPaths.clear();
     this.nativeVisibility?.dispose();this.nativeVisibility=null;
@@ -987,6 +1005,7 @@ export class PaintEngine {
     return cloud.filter(p=>p.role===role);
   }
   clearSequence(){
+    this.handBleed=undefined;this.handBleedPreviewFrame=undefined;
     const saved=this.sequenceRestore;if(!saved)return;this.sequenceRestore=null;
     this.nativeVisibility?.dispose();this.nativeVisibility=null;
     this.sequenceTransmissionLighting?.dispose();this.sequenceTransmissionLighting=null;
@@ -1176,6 +1195,7 @@ export class PaintEngine {
     if(drawOutput&&!this.exporting&&this.renderMode==='paint'&&[...this.settings.values()].some(s=>flag(s,'Original Demo'))){this.renderPreviewSample();return;}
     const start = performance.now();
     this.renderSource();
+    this.syncHandBleed();
     if(this.pigmentDirty){this.pigmentColor=this.sequencePigmentLighting||this.sequenceTransmissionLighting?(this.pigmentField.enabled&&this.sequencePigmentLighting?this.sequencePigmentLighting:this.sequenceTransmissionLighting??this.sourceColor):this.pigmentField.render(this.renderer,this.camera,this.sourceColor!,this.roleMap.keys(),(source,target)=>{this.copyMaterial.uniforms.uImage.value=source;this.pass(this.copyMaterial,target);});for(const layer of [...this.layers,...this.fills.flat()])layer.uniforms.uColor.value=this.pigmentColor;this.pigmentDirty=false;}
     if (this.stateDirty && this.renderMode === "paint") {
       const t = performance.now();

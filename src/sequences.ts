@@ -3,8 +3,10 @@ import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import type { Settings, Shot } from "./model.ts";
 import { parseSourceTopology } from "./nativeContours.ts";
 import type {ParameterMark} from './camera-marks.ts';
+import {validateHandBleed,type HandBleed} from './hand-bleed.ts';
 
 export interface SequenceFrame {
+  handBleed?:HandBleed;
   frame: number;
   geometry: string;
   lighting: string;
@@ -103,6 +105,7 @@ export function parseSequenceManifest(value: unknown): SequenceManifest {
       throw new Error("Invalid animation frames.");
     let previous = -Infinity;
     for (const f of s.frames) {
+      if(f.handBleed)validateHandBleed(f.handBleed);
       if (!Number.isInteger(f.frame) || f.frame <= previous)
         throw new Error("Animation frames must be ordered and unique.");
       previous = f.frame;

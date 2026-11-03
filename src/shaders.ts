@@ -1,5 +1,6 @@
 import {BVHShaderGLSL} from 'three-mesh-bvh';
 import {distanceStrokeGLSL} from './distance-strokes';
+import {handBleedGLSL} from './hand-bleed';
 export const fullscreenVertex = `precision highp float;in vec3 position;out vec2 vUv;void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0,1);}`;
 export const common = `
 precision highp float;precision highp int;
@@ -251,7 +252,7 @@ void main(){ivec2 pixel=ivec2(gl_FragCoord.xy);int point=pixel.y/int(uStateSize.
 
  outColor=vec4(p,atan(t.x,t.y),total>1e-8?arc/total:0.);
 }`;
-export const strokeVertex=common+`
+export const strokeVertex=common+handBleedGLSL+`
 invariant gl_Position;
 flat out float vWinner;
 in vec3 position;in vec2 uv;in float aIndex;
@@ -284,6 +285,7 @@ void main(){
  // of the very closely spaced paint planes. Keep the same coordinate path.
  if(uOriginal>.5){vec3 world=uHashCamera+uHashRotation*vPosition;vPosition=(uNativeView*vec4(world,1.)).xyz;physicalDepth=-vPosition.z;ndc=vPosition.xy/physicalDepth*uProjection;}
  vScreenUV=ndc*.5+.5;float sourceDepth=extra.w-.5;vAnchorPosition=vec3((source.xy*2.-1.)/uProjection*sourceDepth,-sourceDepth);
+ vColor=strokeBleed(vColor,vAnchorPosition,source.xy,vRandom.x);
  if(uCoverageMode>.5){vec2 coverageNdc=(p/uCoverageSpacing-vec2(.37,.61)*uCoveragePassIndex+.5)/uCoverageSize*2.-1.;gl_Position=vec4(coverageNdc,extra.z*.2,1.);}else if(uOriginal>.5){float z=-uNativeClip.x+uNativeClip.y/physicalDepth;gl_Position=vec4((ndc+uJitter)*physicalDepth,z*physicalDepth,physicalDepth);}else gl_Position=vec4(ndc+uJitter,style.y,1.);
 }`;
 
@@ -309,7 +311,7 @@ winner=vec4((uLayer+.1*clamp(vNativeThreshold,0.,1.))*(gl_FrontFacing?1.:-1.),vB
 
 // Keep derivatives from the rasterized ribbon, rather than differentiating
 // across unrelated winning strokes during the fullscreen shading pass.
-export const originalResolveFragment=common+`
+export const originalResolveFragment=common+handBleedGLSL+`
 in vec2 vUv;uniform sampler2D uNative0,uNative1,uNative2,uNative3,uColor,uNativeCanvasMap;
 uniform vec2 uProjection,uJitter,uResolution;uniform vec4 uNativeVariation[4],uNativeAppearance[4];
 vec2 nativeDx,nativeDy;vec3 nativePositionDx,nativePositionDy;float nativeFront,nativeThreshold,nativeCanvasStrength,nativeCanvasScale;
@@ -329,7 +331,7 @@ int layer=clamp(int(floor(abs(hit.r)))-1,0,3);nativeFront=sign(hit.r);nativeThre
 vec2 ndc=vUv*2.-1.-uJitter,ray=ndc/uProjection;vec3 p=vec3(ray*a.w,-a.w);
 nativeDx=d.xy;nativeDy=d.zw;nativePositionDx=vec3(vec2(2./uResolution.x/uProjection.x*a.w,0)+ray*hit.w,-hit.w);nativePositionDy=vec3(vec2(0,2./uResolution.y/uProjection.y*a.w)+ray*r.w,-r.w);
 uContrast=uNativeAppearance[layer].x;uFirmness=uNativeAppearance[layer].y;vec2 source=a.xy/max(.000001,-a.z)*uProjection*.5+.5;
-color=paintSurface(hit.gb,p,a.xyz,r.rgb,uNativeVariation[layer],1.,nativePigment(p,a.xyz,layer));color.a=1.;}`;
+color=paintSurface(hit.gb,p,a.xyz,r.rgb,uNativeVariation[layer],1.,strokeBleed(nativePigment(p,a.xyz,layer),a.xyz,source,r.r));color.a=1.;}`;
 
 export const strokeFragment = common + oilSurface + `
 flat in float vWinner;uniform sampler2D uWinner;uniform float uUseWinner;

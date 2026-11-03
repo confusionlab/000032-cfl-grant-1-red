@@ -322,6 +322,34 @@ lighting files, camera identities and saved paint presets remain unchanged.
 Role changes invalidate derived caches and old depth groups are recalculated;
 the two heroes retain separate contour boundaries and their source colors.
 
+## Ending hand bleed (camera point 30)
+
+The Together camera in SH030_Exit / SH030_Ending has a pigment-only black bleed
+attached to Red's original right-hand bone. Timing uses Blender **source** frames:
+it begins at 685, grows across Red until 797, then retracts over 797–826 and is
+fully gone at 826. The evaluated hand position follows the animated rig on every
+exported frame. No sphere is added to geometry, lighting, labels, visibility or
+path generation. Each stroke samples one feathered, slightly varied influence
+at its source anchor, so the entire stroke changes pigment instead of being
+cut by a circular pixel mask. Black, crowd and background partitions are excluded.
+
+Select point 30 and use **Bleed timing preview · held pose** to inspect the color
+animation on the current cached pose. **Use frame timing** restores its actual
+source timing; the ordinary point-30 still is after recovery. This preview changes
+pigment only, reuses the existing stroke paths, and never replaces the normal
+cached thumbnails or saved camera style. Clip exports always use the real source
+frame and animated pose, independent of the preview slider. Fresh Blender imports
+carry the hand attachment automatically; the existing cache has been upgraded
+without changing mesh/lighting assets or camera IDs.
+
+```powershell
+node tests/browser/camera-grid.mjs http://127.0.0.1:5187 --hand-bleed-only
+```
+
+The isolated GPU test checks growth, recovery, exact path-buffer hashes and path
+calculation counts on the original source assets. Source 826 must restore the
+original pigment image (within GPU byte rounding).
+
 ## Export one camera point as an animated clip
 
 Blender imports exclude the named Ground/Floor meshes in the isolated exporter,

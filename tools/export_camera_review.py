@@ -34,6 +34,7 @@ bpy.ops.wm.open_mainfile(filepath=str(Path(a.source).resolve()), load_ui=False, 
 sys.path.insert(0, str(Path(__file__).parent))
 from render_context import use_render_branches
 from paint_import import exclude_floor_objects
+from hand_bleed import hand_bleed_metadata
 from camera_marks import discover_scene_marks, match_configuration_preset
 use_render_branches(bpy)
 
@@ -230,6 +231,9 @@ def export_input(scene, mark, sample, key=None):
               'resolution': [scene.render.resolution_x, scene.render.resolution_y], 'geometry': f'inputs/{export_id}/{key}.bin',
               'lighting': f'inputs/{export_id}/{key}.exr', 'parts': parts, 'camera': {'matrixWorld': flat(camera.matrix_world),
               'projection': flat(projection)}, 'heroHeights': hero_heights, 'settings': settings, 'parameterMark': mark}
+    bleed = hand_bleed_metadata(scene, camera, sample, dg)
+    if bleed:
+        record['handBleed'] = bleed
     image = out / record['lighting']
     if not image.exists():
         scene.render.filepath = str(image)
