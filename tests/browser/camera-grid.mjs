@@ -8,6 +8,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 const url = process.argv[2] ?? "http://127.0.0.1:5173";
+const scrubOnly=process.argv.includes('--scrub-only');
 const persistenceInfo = await (
   await fetch(new URL("/api/project-state", url))
 ).json();
@@ -143,6 +144,53 @@ async function waitCard(index, width) {
     "paint thumbnail " + index,
   );
 }
+async function testTimelineScrub(){
+  await until(()=>evaluate('!customPaint.engine.stateDirty'),'initial paint ready');
+  await evaluate(`(()=>{
+    const e=customPaint.engine;
+    window.scrubCheck={calls:0,fetches:[],paths:e.pathStats.calculations,geometry:{...e.geometryStats},setFrame:e.setSequenceFrame,fetch:window.fetch};
+    e.setSequenceFrame=function(...args){scrubCheck.calls++;return scrubCheck.setFrame.apply(this,args);};
+    window.fetch=function(...args){if(document.querySelector('#timeline').dataset.scrubbing==='true')scrubCheck.fetches.push(String(args[0]));return scrubCheck.fetch.apply(window,args);};
+    document.querySelector('#timeline').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+  })()`);
+  try{
+    await setInput('#timeline','1');
+    await until(()=>evaluate('document.querySelector("#timeline").dataset.previewIndex==="1"'),'first source scrub image');
+    await evaluate(`(()=>{const line=document.querySelector('#timeline');for(const value of [4,8,2]){line.value=String(value);line.dispatchEvent(new Event('input',{bubbles:true}));}line.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await until(()=>evaluate('document.querySelector("#timeline").dataset.previewIndex==="2"'),'latest source scrub image');
+    const source=await evaluate(`({active:customPaint.engine.sourcePreviewActive,mode:customPaint.engine.renderMode,width:customPaint.engine.canvas.width,calls:scrubCheck.calls,paths:customPaint.engine.pathStats.calculations,geometry:customPaint.engine.geometryStats,baseline:scrubCheck,overlay:!document.querySelector('#camera-fast-preview').classList.contains('hidden')})`);
+    assert.equal(source.active,true);assert.equal(source.mode,'paint');assert.equal(source.width,4096);
+    assert.equal(source.calls,0);assert.equal(source.paths,source.baseline.paths);assert.deepEqual(source.geometry,source.baseline.geometry);assert.equal(source.overlay,false);
+    assert.ok(!source.baseline.fetches.some(url=>/\.bin(?:$|\?)|geometry-cache/.test(url)),JSON.stringify(source.baseline.fetches));
+    await screenshot('source-only-timeline-scrub');
+    check('timeline drag shows full-resolution source without geometry loads, paths or paint commits',{calls:source.calls,fetches:source.baseline.fetches});
+    await evaluate('window.dispatchEvent(new PointerEvent("pointerup"))');await waitIndex(2);
+    assert.equal(await evaluate('customPaint.engine.sourcePreviewActive'),false);
+    assert.equal(await evaluate('scrubCheck.calls'),1);
+    check('pointer release paints only the final requested camera');
+    // Native ranges emit change for repeated arrow keys; wait for keyup to paint.
+    await evaluate(`document.querySelector('#timeline').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))`);
+    await setInput('#timeline','3');await evaluate(`document.querySelector('#timeline').dispatchEvent(new Event('change'))`);
+    await until(()=>evaluate('document.querySelector("#timeline").dataset.previewIndex==="3"'),'keyboard source scrub');
+    assert.equal(await evaluate('scrubCheck.calls'),1);
+    await evaluate(`document.querySelector('#timeline').dispatchEvent(new KeyboardEvent('keyup',{key:'ArrowRight'}))`);await waitIndex(3);
+    assert.equal(await evaluate('scrubCheck.calls'),2);
+    // Cancelling or leaving the slider must also restore the requested view.
+    await setInput('#timeline','0');await evaluate('window.dispatchEvent(new PointerEvent("pointercancel"))');await waitIndex(0);
+    assert.equal(await evaluate('customPaint.engine.sourcePreviewActive'),false);
+    await click('[data-view="source"]');
+    await setInput('#timeline','1');await evaluate(`document.querySelector('#timeline').dispatchEvent(new Event('blur'))`);await waitIndex(1);
+    assert.equal(await evaluate('customPaint.engine.renderMode'),'source');
+    assert.equal(await evaluate('customPaint.engine.sourcePreviewActive'),false);
+    await setInput('#timeline','0','change');
+    // A change without preceding input is not a scrub; request the mark normally.
+    await evaluate(`document.querySelector('#parameter-mark').value='0';document.querySelector('#parameter-mark').dispatchEvent(new Event('change'))`);await waitIndex(0);
+    await click('[data-view="paint"]');
+    check('keyboard completion, pointer cancellation and blur restore the selected Paint/Source mode');
+  }finally{
+    await evaluate('customPaint.engine.setSequenceFrame=scrubCheck.setFrame;window.fetch=scrubCheck.fetch;delete window.scrubCheck');
+  }
+}
 try {
   const port = await until(async () => {
     try {
@@ -211,6 +259,8 @@ try {
   assert.equal(await evaluate('customPaint.engine.canvas.width'), 4096);
   assert.equal(await evaluate('document.querySelectorAll(".brand,.crumb,[data-view=compare],#reference,#input-mode,#animation-library,#demo-scene,#load-animation,#import,#motion-test").length'), 0);
   check('simplified Studio opens only the full Simple Blender edit at 4K');
+  await testTimelineScrub();
+  if(!scrubOnly){
   assert.equal(await evaluate('document.querySelector(\'[data-key="Distance Stroke Scale"]\').value'), '0');
   const distanceBase=await evaluate('customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0)');
   await setInput('[data-key="Distance Stroke Scale"]','1');
@@ -599,6 +649,7 @@ try {
   assert.equal(await evaluate('customPaint.effective("Red").Seed'),77);
   check('asynchronous clipboard permission cannot paste into a changed selection');
   await screenshot('layer-copy-selection');
+  }
   assert.equal(browserErrors.length, 0, JSON.stringify(browserErrors));
   check("no browser errors");
   report.passed = true;

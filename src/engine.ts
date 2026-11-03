@@ -928,8 +928,19 @@ export class PaintEngine {
     this.setSource("gltf");
     return this.gltf!.animations.map((c) => c.name);
   }
+  /** Borrowed source texture: the scrubbing controller owns its lifetime. */
+  private sourcePreview:T.Texture|null=null;
+  get sourcePreviewActive(){return this.sourcePreview!==null;}
+  showSourcePreview(texture=this.sequenceLighting,resolution?:number[]){
+    if(!texture)return;
+    this.sourcePreview=texture;
+    if(resolution){this.aspect=resolution[0]/resolution[1];this.resize(this.canvas.width);}
+    this.requestRender();this.render();
+  }
+  clearSourcePreview(){this.sourcePreview=null;}
   /** Evaluated raw source geometry, including GN animation, never painted data. */
   setSequenceFrame(frame:SequenceFrame,data:Float32Array,lighting:T.Texture,fps:number,resolution=this.shot.resolution,occluder:Float32Array|null=null,pigmentLighting:T.Texture|null=null,seedTriangles:Uint32Array|null=null,topology:SourceTopology[]|null=null,transmissionLighting:T.Texture|null=null,prepared?:PreparedGeometry){
+    this.clearSourcePreview();
     this.cachedPaths.clear();
     this.nativeVisibility?.dispose();this.nativeVisibility=null;
     this.nativeTopology=topology;this.nativeContourCache.clear();this.nativeSourceHeight=resolution[1];
@@ -1142,6 +1153,15 @@ export class PaintEngine {
   }
   render(drawOutput=true) {
     if (!this.ready||this.renderer.getContext().isContextLost()) return;
+    if(this.sourcePreview&&!this.exporting){
+      const start=performance.now();
+      this.copyMaterial.uniforms.uImage.value=this.sourcePreview;this.copyMaterial.uniforms.uOriginalCanvas.value=0;
+      this.pass(this.copyMaterial,this.paintTarget);
+      this.postMaterial.uniforms.uImage.value=this.paintTarget.texture;this.pass(this.postMaterial,null);
+      this.lastMs=performance.now()-start;this.dirty=false;
+      for(const fn of this.frameListeners)fn();
+      return;
+    }
     if(drawOutput&&!this.exporting&&this.renderMode==='paint'&&[...this.settings.values()].some(s=>flag(s,'Original Demo'))){this.renderPreviewSample();return;}
     const start = performance.now();
     this.renderSource();

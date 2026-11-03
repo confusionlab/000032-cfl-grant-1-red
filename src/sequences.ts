@@ -361,6 +361,39 @@ export class AnimationAssets {
     this.pending.set(path,request);
     try{return await request;}finally{if(this.pending.get(path)===request)this.pending.delete(path);}
   }
+  private decodeLighting(bytes: ArrayBuffer,path:string) {
+      let parsed=this.decoded.get(path);
+      if(parsed){this.stats.decodedHits++;this.decoded.delete(path);this.decoded.set(path,parsed);}
+      else{
+        this.stats.decodes++;
+        parsed=new EXRLoader().setDataType(T.HalfFloatType).parse(bytes);
+        if(!parsed.data)throw new Error('Lighting EXR has no pixel data.');
+        const size=parsed.data.byteLength,budget=128*1024*1024;
+        if(size<=budget){
+          while(this.decodedBytes+size>budget&&this.decoded.size){const key=this.decoded.keys().next().value!;this.decodedBytes-=this.decoded.get(key)!.data!.byteLength;this.decoded.delete(key);}
+          this.decoded.set(path,parsed);this.decodedBytes+=size;
+        }
+      }
+      const texture = new T.DataTexture(
+        parsed.data,
+        parsed.width,
+        parsed.height,
+        parsed.format,
+        parsed.type,
+      );
+      texture.colorSpace = T.LinearSRGBColorSpace;
+      texture.minFilter = T.LinearFilter;
+      texture.magFilter = T.LinearFilter;
+      texture.needsUpdate = true;
+      return texture;
+  }
+  /** Source scrubbing never fetches geometry, topology, seeds or paint buffers. */
+  async sourceLighting(resolution:number[],frame:SequenceFrame) {
+    const path=frame.originalLighting??frame.lighting;
+    const bytes=await this.get(path);
+    validateLightingHeader(bytes,resolution);
+    return this.decodeLighting(bytes,path);
+  }
   async frame(shot: Sequence, frame: SequenceFrame) {
     const [
       geometry,
@@ -403,38 +436,12 @@ export class AnimationAssets {
         if (!Number.isFinite(v))
           throw new Error("Non-finite pigment occluder geometry.");
     }
-    const decode = (bytes: ArrayBuffer,path:string) => {
-      let parsed=this.decoded.get(path);
-      if(parsed){this.stats.decodedHits++;this.decoded.delete(path);this.decoded.set(path,parsed);}
-      else{
-        this.stats.decodes++;
-        parsed=new EXRLoader().setDataType(T.HalfFloatType).parse(bytes);
-        if(!parsed.data)throw new Error('Lighting EXR has no pixel data.');
-        const size=parsed.data.byteLength,budget=128*1024*1024;
-        if(size<=budget){
-          while(this.decodedBytes+size>budget&&this.decoded.size){const key=this.decoded.keys().next().value!;this.decodedBytes-=this.decoded.get(key)!.data!.byteLength;this.decoded.delete(key);}
-          this.decoded.set(path,parsed);this.decodedBytes+=size;
-        }
-      }
-      const texture = new T.DataTexture(
-        parsed.data,
-        parsed.width,
-        parsed.height,
-        parsed.format,
-        parsed.type,
-      );
-      texture.colorSpace = T.LinearSRGBColorSpace;
-      texture.minFilter = T.LinearFilter;
-      texture.magFilter = T.LinearFilter;
-      texture.needsUpdate = true;
-      return texture;
-    };
-    const lighting = decode(image,frame.originalLighting??frame.lighting);
+    const lighting = this.decodeLighting(image,frame.originalLighting??frame.lighting);
     let pigmentLighting: T.DataTexture | null = null;
     let transmissionLighting: T.DataTexture | null = null;
     try {
-      pigmentLighting = pigment ? decode(pigment,frame.pigmentLighting!) : null;
-      transmissionLighting = transmission ? decode(transmission,frame.transmissionLighting!) : null;
+      pigmentLighting = pigment ? this.decodeLighting(pigment,frame.pigmentLighting!) : null;
+      transmissionLighting = transmission ? this.decodeLighting(transmission,frame.transmissionLighting!) : null;
     } catch (e) {
       lighting.dispose();
       pigmentLighting?.dispose();

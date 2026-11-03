@@ -66,6 +66,9 @@ export function installAnimationStudio(
   let editPreview:EditPreview|null=null;
   let currentMark:string|null=null;
   let requestedIndex=0,seeking=false;
+  let scrubbing=false,scrubPointer=false;
+  const scrubKeys=new Set<string>();
+  let scrubTexture:Awaited<ReturnType<AnimationAssets['sourceLighting']>>|null=null;
   let gridMode=false;
   let columns=3;
   const geometryCache=new GeometryCache();
@@ -318,6 +321,7 @@ export function installAnimationStudio(
         result.transmissionLighting,
         result.prepared,
       );
+      scrubTexture?.dispose();scrubTexture=null;
       engine.useCachedPaths(result.paths);
       if (!exporting&&!(gridMode&&previewMarks())) engine.render();
       if (engine.renderer.getContext().isContextLost())
@@ -335,7 +339,7 @@ export function installAnimationStudio(
         $('#mark-info').textContent=`${mark.source.cameraName} · frames ${mark.range.join('–')} · preview ${mark.sample} (source ${mark.source.frame}) · ${mark.source.parameterMark.cameraId?'durable camera '+mark.source.parameterMark.cameraId.slice(-6):'source anchor'}. Arrow keys navigate; Ctrl/Cmd+C / V copy and paste style.`;
       }
       $<HTMLInputElement>("#source-frame").value = String(frame.frame);
-      $<HTMLInputElement>("#timeline").value = String(index);
+      if(!scrubbing)$<HTMLInputElement>("#timeline").value = String(index);
       $("#clock").textContent = mark?`Mark ${index+1}/${t.sequence.frames.length}`:
         `${(index / t.sequence.fps).toFixed(2)} s / ${((t.sequence.frames.length - 1) / t.sequence.fps).toFixed(2)} s`;
       status(
@@ -349,6 +353,54 @@ export function installAnimationStudio(
       r.transmissionLighting?.dispose();
     },
   );
+  const scrubQueue=new LatestFrame<{
+    assets:AnimationAssets;frame:SequenceFrame;resolution:number[];index:number;
+  },Awaited<ReturnType<AnimationAssets['sourceLighting']>>>(
+    t=>t.assets.sourceLighting(t.resolution,t.frame),
+    (texture,t)=>{
+      if(!scrubbing){texture.dispose();return;}
+      const previous=scrubTexture;scrubTexture=texture;
+      engine.showSourcePreview(texture,t.resolution);previous?.dispose();
+      $('#canvas-wrap').style.aspectRatio=String(t.resolution[0]/t.resolution[1]);
+      $('#timeline').dataset.previewIndex=String(t.index);
+      $<HTMLInputElement>('#source-frame').value=String(t.frame.frame);
+      $('#clock').textContent=`Source ${t.index+1}/${selected!.frames.length}`;
+      status('Source preview · release the timeline to paint');
+    },
+    texture=>texture.dispose(),
+  );
+  function stopScrubbing(){
+    scrubbing=false;scrubPointer=false;scrubKeys.clear();scrubQueue.invalidate();
+    delete $('#timeline').dataset.scrubbing;delete $('#timeline').dataset.previewIndex;
+  }
+  function finishScrubbing(){
+    if(!scrubbing)return;
+    void seek(requestedIndex);
+  }
+  const scrubLine=$<HTMLInputElement>('#timeline');
+  scrubLine.addEventListener('pointerdown',()=>{scrubPointer=true;});
+  for(const event of ['pointerup','pointercancel'])window.addEventListener(event,()=>{scrubPointer=false;finishScrubbing();});
+  scrubLine.addEventListener('change',()=>{if(!scrubPointer&&!scrubKeys.size)finishScrubbing();});
+  scrubLine.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key))scrubKeys.add(event.key);});
+  scrubLine.addEventListener('keyup',event=>{scrubKeys.delete(event.key);if(!scrubKeys.size)finishScrubbing();});
+  scrubLine.addEventListener('blur',finishScrubbing);
+  function scrubTimeline(){
+    if(!selected||!assets||!active||exporting)return false;
+    if(!scrubbing){
+      pause();hooks.flush();queue.invalidate();session++;seekVersion++;
+      clearQuickPreview();if(gridMode)setGridMode(false,true);
+      scrubbing=true;seeking=true;engine.showSourcePreview();
+      scrubLine.dataset.scrubbing='true';
+      $('#camera-layout').setAttribute('aria-busy','true');$('.sidebar').setAttribute('inert','');
+      for(const id of ['#camera-copy','#camera-paste','#export','#export-clip'])$<HTMLButtonElement>(id).disabled=true;
+    }
+    requestedIndex=Math.max(0,Math.min(selected.frames.length-1,Math.round(Number(scrubLine.value))));
+    const mark=previewMarks()?.[requestedIndex],frame=selected.frames[requestedIndex];
+    status('Loading source preview · release the timeline to paint');
+    void scrubQueue.request({assets,frame,resolution:mark?.source.resolution??selected.resolution,index:requestedIndex})
+      .catch(error=>{if(scrubbing)status('Source preview unavailable: '+String(error));});
+    return true;
+  }
   function pause() {
     engine.suspendPreview = gridMode&&!!previewMarks();
     playing = false;
@@ -357,6 +409,7 @@ export function installAnimationStudio(
   }
   async function seek(next: number) {
     if (!selected || !assets || !active) return false;
+    stopScrubbing();
     selectCamera();
     const i = Math.max(
       0,
@@ -381,6 +434,7 @@ export function installAnimationStudio(
       });
       return committed;
     } catch (e) {
+      engine.clearSourcePreview();scrubTexture?.dispose();scrubTexture=null;
       pause();
       status("Animation error: " + String(e));
       return false;
@@ -651,12 +705,10 @@ export function installAnimationStudio(
       return true;
     },
     timeline() {
-      if (!active) return false;
-      pause();
-      void seek(Number($<HTMLInputElement>("#timeline").value));
-      return true;
+      return scrubTimeline();
     },
     freeze() {
+      stopScrubbing();engine.clearSourcePreview();scrubTexture?.dispose();scrubTexture=null;
       clearQuickPreview();
       pause();
       queue.invalidate();

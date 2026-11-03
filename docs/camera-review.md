@@ -308,6 +308,13 @@ seek images and PNG exports use fixed 4K (4096 px wide) and render density.
 Resolution/density selectors and modifier-key export size overrides are removed.
 Legacy preferences are accepted but normalized to full render resolution/density.
 
+Dragging the timeline temporarily shows only the raw source lighting at the same
+full 4K output size. This route reads no geometry, topology, seeds or stroke-path
+artifacts and does not change the saved Paint/Source view. Rapid moves discard
+stale image loads. Releasing the pointer, finishing a keyboard scrub, cancelling
+the drag or leaving the slider paints only the final selected camera point;
+the last source image remains visible while that paint frame loads.
+
 With the real private camera inputs present, start an isolated test store:
 
 ```powershell

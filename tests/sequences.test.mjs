@@ -4,6 +4,21 @@ import {readFileSync,existsSync} from 'node:fs';
 const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
 const frame={frame:1,geometry:'dance/0001.bin',lighting:'dance/0001.exr',parts:[{role:2,offset:0,vertices:3}],camera:{matrixWorld:identity,projection:identity}};
 const manifest=()=>({schema:'custom-paint-animation/1',source:'test',shots:[{id:'dance',label:'Dance',fps:6,resolution:[2770,1080],frameRange:[1,1],frames:[structuredClone(frame)]}]});
+
+test('source scrubbing reads only raw lighting and reuses decoded pixels with independent texture ownership',async()=>{
+ const shot=JSON.parse(readFileSync('public/animation/original.json','utf8')).shots[0],frame=shot.frames[0],reads=[];
+ const assets=new AnimationAssets(async path=>{
+  reads.push(path);assert.equal(path,frame.originalLighting??frame.lighting);
+  const data=readFileSync('public/animation/'+path);return data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength);
+ });
+ const first=await assets.sourceLighting(shot.resolution,frame),second=await assets.sourceLighting(shot.resolution,frame);
+ assert.deepEqual(reads,[frame.originalLighting??frame.lighting]);
+ assert.equal(assets.stats.decodes,1);assert.equal(assets.stats.decodedHits,1);
+ assert.notEqual(first,second);assert.equal(first.image.data,second.image.data);
+ assert.equal(first.image.width,shot.resolution[0]);assert.equal(first.image.height,shot.resolution[1]);
+ let secondDisposed=false;second.addEventListener('dispose',()=>{secondDisposed=true;});first.dispose();assert.equal(secondDisposed,false);second.dispose();
+ await assert.rejects(assets.sourceLighting([1,1],frame),/dimensions|resolution/i);
+});
 test('animation cache validates cameras, timing, ordered frames, ranges and safe local paths',()=>{
  assert.equal(parseSequenceManifest(manifest()).shots[0].fps,6);
  for(const path of ['../secret','https://example.com/a','/absolute','x\\a','foo?bar'])assert.throws(()=>assetPath(path));
