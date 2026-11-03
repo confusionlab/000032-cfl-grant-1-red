@@ -1,3 +1,4 @@
+import {STUDIO_RENDER_SAMPLES} from './render-policy';
 import './style.css';
 import * as T from 'three';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
@@ -92,12 +93,12 @@ async function paint(s: CameraStill) {
   // A new camera/source invalidates every layer, including unchanged settings.
   // Apply presets first so partial setting invalidation cannot retain old paths.
   engine.setSequenceFrame(s, new Float32Array(data), lighting, s.fps, s.resolution);
-  const png = await engine.exportPng(3840, 16, false, (done, total) => status(`Painting ${s.id} · sample ${done}/${total}`));
+  const png = await engine.exportPng(3840, STUDIO_RENDER_SAMPLES, false, (done, total) => status(`Painting ${s.id} · sample ${done}/${total}`));
   const destination = hardwareCapture ? `${captureSink}/stills/${s.id}.png` : `http://127.0.0.1:5174/preview/${s.id}-${s.frame}.png`;
   const saved = await fetch(destination, { method: 'POST', body: png });
   if (!saved.ok) throw new Error('Could not save still: ' + await saved.text());
   status(`Saved ${s.id} · ${engine.canvas.width} × ${engine.canvas.height}`);
-  const result = { id: s.id, frame: s.frame, width: engine.canvas.width, height: engine.canvas.height, settings: s.settings, seconds: (performance.now() - started) / 1000 };
+  const result = { id: s.id, frame: s.frame, width: engine.canvas.width, height: engine.canvas.height, samples: STUDIO_RENDER_SAMPLES, settings: s.settings, seconds: (performance.now() - started) / 1000 };
   if (hardwareCapture) { completed.push(result); await report('rendering'); }
   return result;
 }

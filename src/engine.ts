@@ -37,6 +37,7 @@ import {meshContourSamples,sourceCornerSelection,SourceVisibility,type SourceTop
 import type {PreparedGeometry} from './geometry-data';
 import {encodeGeometry} from './geometry-data';
 import {appearanceOnly,decodeStrokePaths} from './stroke-path-cache';
+import {STUDIO_RENDER_SAMPLES} from './render-policy';
 
 type Uniforms = Record<string, T.IUniform>;
 const uniform = (value: unknown) => ({ value });
@@ -258,7 +259,7 @@ class StrokeLayer {
       flag(s,'Original Demo'),this.engine.nativeSeedRevision,this.engine.aspect,this.engine.camera.projectionMatrix.elements[5],
       num(s,"Contour Resolution",160),
       this.engine.layerBounds.get(this.description.id),
-      ...[
+      ...(this.coveragePass>0?[
         "Coverage Detail",
         "Min Stroke Width",
         "Max Stroke Width",
@@ -267,10 +268,11 @@ class StrokeLayer {
         "Fill Coverage",
         "Curve Detail Level",
         "Max Stroke Opacity",
-      ].map((k) => s[k]),
+      ].map((k) => s[k]):[num(s,'Curve Detail Level',5),num(s,'Max Stroke Opacity',1)>0]),
     ]);
     if (key === this.seedKey) return;
     this.seedKey = key;
+    this.engine.geometryStats.seedUploads++;
     const original=flag(s,'Original Demo'),guideWidth=original?256:Math.min(192,Math.max(64,Math.round(num(s,"Contour Resolution",160))));
     const budget=Math.min(1000000,Math.floor(this.engine.renderer.capabilities.maxTextureSize/(2*num(s,'Curve Detail Level',5)+(original?2:1)))**2);
     const projectedDensity=original?Math.min(budget/(1.44*this.engine.aspect),density*2**density*4/Math.max(.0001,this.engine.camera.projectionMatrix.elements[5]**2)):density*density*40;
@@ -520,7 +522,7 @@ class StrokeLayer {
 }
 
 export class PaintEngine {
-  readonly geometryStats={preparedFrames:0,contourBuilds:0,seedBuilds:0};
+  readonly geometryStats={preparedFrames:0,contourBuilds:0,seedBuilds:0,seedUploads:0};
   readonly pathStats={calculations:0,restores:0};
   cachedPaths=new Map<string,ReturnType<typeof decodeStrokePaths>>();
   pathCacheMatches(cached:ReturnType<typeof decodeStrokePaths>){return cached.width===this.canvas.width&&cached.height===this.canvas.height&&cached.quality===Number(this.renderQuality);}
@@ -545,8 +547,12 @@ export class PaintEngine {
   private nativeVisibility:SourceVisibility|null=null;
   nativeDepthRanges=new Map<number,[number,number]>();
   renderQuality = true;
-  suspendPreview=false;previewSampleCount=0;readonly previewSampleLimit=32;
-  private previewFilm:T.WebGLRenderTarget[]=[];private previewBlend=accumulationMaterial();private previewOffsets=subpixelSamples(32);
+  suspendPreview=false;previewSampleCount=0;readonly previewSampleLimit=STUDIO_RENDER_SAMPLES;
+  previewRevision=0;
+  previewEditPending=false;
+  readonly previewStats={sampleDraws:0,displayDraws:0};
+  get previewSettled(){return !this.previewEditPending&&!this.exporting&&!this.sourcePreview&&!this.stateDirty&&!this.dirty&&this.renderMode==='paint'&&this.previewSampleCount===this.previewSampleLimit;}
+  private previewFilm:T.WebGLRenderTarget[]=[];private previewBlend=accumulationMaterial();private previewOffsets=subpixelSamples(STUDIO_RENDER_SAMPLES);
   jitter=new T.Vector2();
   guideVersion = 1;
   flow = new FlowGuide();
@@ -1028,6 +1034,7 @@ export class PaintEngine {
   }
   hiddenLayers = new Set<string>();
   setLayerVisible(name: string, visible: boolean) {
+    if(this.hiddenLayers.has(name)===!visible&&[...this.layers,...this.fills.flat()].filter(l=>l.description.name===name).every(l=>l.mesh.visible===visible))return;
     if (visible) this.hiddenLayers.delete(name);
     else this.hiddenLayers.add(name);
     for (const layer of [...this.layers, ...this.fills.flat()])
@@ -1044,10 +1051,13 @@ export class PaintEngine {
     p.uAberration.value = this.shot.post.aberration;
     p.uNoise.value = this.shot.post.noise;
     p.uChromaNoise.value = this.shot.post.chromaNoise;
-    this.requestRender();
+    // Post processing consumes the accumulated linear paint image. It never
+    // changes paths or film samples, even while a preview is still refining.
+    this.previewRevision++;this.dirty=true;
   }
   resize(width: number) {
     const height = Math.round(width / this.aspect);
+    if(this.canvas.width===width&&this.canvas.height===height)return;
     this.renderer.setSize(width, height, false);
     for (const t of [
       this.colorTarget,
@@ -1246,20 +1256,25 @@ export class PaintEngine {
     if(drawOutput)this.pass(this.postMaterial, null);
     this.lastMs = performance.now() - start;
     this.dirty = false;
-    for (const fn of this.frameListeners) fn();
+    if(drawOutput)for (const fn of this.frameListeners) fn();
   }
   requestRender() {
+    this.previewRevision++;
     this.previewSampleCount=0;
     this.dirty = true;
   }
   private renderPreviewSample(){
+    // Match exportFrame exactly: stochastic film samples replace MSAA.
+    if(this.paintTarget.samples){this.paintTarget.dispose();this.paintTarget.samples=0;}
     if(!this.previewFilm.length||this.previewFilm[0].width!==this.canvas.width||this.previewFilm[0].height!==this.canvas.height){this.previewFilm.forEach(t=>t.dispose());this.previewFilm=accumulationTargets(this.canvas.width,this.canvas.height);this.previewSampleCount=0;}
     const index=this.previewSampleCount;
-    if(index<this.previewSampleLimit){const sample=this.previewOffsets[index];this.jitter.set(sample.x*2/this.canvas.width,sample.y*2/this.canvas.height);for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=index;this.previewSampleCount++;this.render(false);
+    if(index<this.previewSampleLimit){this.previewStats.sampleDraws++;const sample=this.previewOffsets[index];this.jitter.set(sample.x*2/this.canvas.width,sample.y*2/this.canvas.height);for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=index;this.previewSampleCount++;this.render(false);
       const blend=this.previewBlend;blend.uniforms.uFilmOffset.value.copy(sample);blend.uniforms.uCurrent.value=this.paintTarget.texture;blend.uniforms.uPrevious.value=this.previewFilm[1-index%2].texture;blend.uniforms.uWeight.value=1/(index+1);this.pass(blend,this.previewFilm[index%2]);
       this.jitter.set(0,0);for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=0;
     }
     this.postMaterial.uniforms.uImage.value=this.previewFilm[(this.previewSampleCount-1)%2].texture;this.pass(this.postMaterial,null);this.postMaterial.uniforms.uImage.value=this.paintTarget.texture;
+    this.previewStats.displayDraws++;this.dirty=false;
+    for(const fn of this.frameListeners)fn();
   }
   private renderOriginalBatches(){
     const visible=this.layers.map(l=>l.mesh.visible),attributes=this.layers.map(l=>l.mesh.geometry.getAttribute('aIndex')),counts=this.layers.map(l=>l.mesh.geometry.instanceCount);
@@ -1315,12 +1330,12 @@ export class PaintEngine {
     if(!compact)for(const layer of this.layers){const settings=this.settings.get(layer.description.name)!;if(flag(settings,'Original Demo'))continue;this.coverage.measure(this.renderer,[layer],this.aspect,num(settings,"Coverage Detail",512),0,(m,t)=>this.pass(m,t));const target=this.coverage.lastTarget!,data=new Uint16Array(target.width*target.height*4);this.renderer.readRenderTargetPixels(target,0,0,target.width,target.height,data);this.gaps.update(this.labels!,target.texture,this.aspect,num(settings,"Coverage Detail",512),layer.description.id,0,num(settings,"Max Stroke Opacity",1),(m,t)=>this.pass(m,t));const raw=new Float32Array(this.gaps.raw.width*this.gaps.raw.height*4);this.renderer.readRenderTargetPixels(this.gaps.raw,0,0,this.gaps.raw.width,this.gaps.raw.height,raw);const fill=this.fills[0].find(f=>f.description.id===layer.description.id)!;result._coverage.push({layer:layer.description.name,cell:fill.uniforms.uCellSize.value,bounds:this.layerBounds.get(layer.description.id),candidateCount:fill.count,rawGaps:Array.from({length:target.width*target.height},(_,i)=>raw[i*4+2]),size:[target.width,target.height],alpha:Array.from({length:target.width*target.height},(_,i)=>T.DataUtils.fromHalfFloat(data[i*4+3]))});}
     this.renderer.setClearColor(0,1);this.requestRender();return result;
   }
-  async exportPng(width = 4096,sampleCount=16,restorePreview=true,onSample?:(done:number,total:number)=>void){return this.exportFrame(width,sampleCount,restorePreview,onSample,'png');}
-  async exportRgba(width:number,sampleCount=16,restorePreview=false,onSample?:(done:number,total:number)=>void){return this.exportFrame(width,sampleCount,restorePreview,onSample,'rgba');}
-  private async exportFrame(width:number,sampleCount:number,restorePreview:boolean,onSample:((done:number,total:number)=>void)|undefined,format:'png'|'rgba') {
+  async exportPng(width = 4096,sampleCount=STUDIO_RENDER_SAMPLES,restorePreview=true,onSample?:(done:number,total:number)=>void,signal?:AbortSignal){return this.exportFrame(width,sampleCount,restorePreview,onSample,'png',signal);}
+  async exportRgba(width:number,sampleCount=STUDIO_RENDER_SAMPLES,restorePreview=false,onSample?:(done:number,total:number)=>void){return this.exportFrame(width,sampleCount,restorePreview,onSample,'rgba');}
+  private async exportFrame(width:number,sampleCount:number,restorePreview:boolean,onSample:((done:number,total:number)=>void)|undefined,format:'png'|'rgba',signal?:AbortSignal) {
     if(this.exporting)throw new Error('A frame export is already running.');this.exporting=true;
     const oldMode=this.renderMode;this.renderMode='paint';if(oldMode!=='paint')this.stateDirty=true;
-    const old = this.canvas.width,
+    const old = this.canvas.width,oldSamples=this.paintTarget.samples,
       quality = this.renderQuality;
     let accumulation:T.WebGLRenderTarget[]=[];const blend=accumulationMaterial();
     try {
@@ -1330,9 +1345,11 @@ export class PaintEngine {
       accumulation=accumulationTargets(width,this.canvas.height);
       const samples=subpixelSamples(sampleCount);
       for(let i=0;i<samples.length;i++){
+        signal?.throwIfAborted();
         await yieldTask();this.jitter.set(samples[i].x*2/width,samples[i].y*2/this.canvas.height);blend.uniforms.uFilmOffset.value.copy(samples[i]);
         for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=i;this.render(false);blend.uniforms.uCurrent.value=this.paintTarget.texture;blend.uniforms.uPrevious.value=accumulation[1-i%2].texture;blend.uniforms.uWeight.value=1/(i+1);this.pass(blend,accumulation[i%2]);await waitForGpu(this.renderer.getContext() as WebGL2RenderingContext);onSample?.(i+1,samples.length);
       }
+      signal?.throwIfAborted();
       this.postMaterial.uniforms.uImage.value=accumulation[(samples.length-1)%2].texture;this.pass(this.postMaterial,null);
       if(this.renderer.getContext().isContextLost())throw new Error("The graphics context was lost during export. Reload and retry at a smaller preview size.");
       if(format==='rgba'){const gl=this.renderer.getContext() as WebGL2RenderingContext;await waitForGpu(gl);const bytes=new Uint8Array(new ArrayBuffer(width*this.canvas.height*4));gl.readPixels(0,0,width,this.canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,bytes);return new Blob([bytes],{type:'application/octet-stream'});}
@@ -1346,8 +1363,8 @@ export class PaintEngine {
       for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=0;this.jitter.set(0,0);this.postMaterial.uniforms.uImage.value=this.paintTarget.texture;
       accumulation.forEach(t=>t.dispose());blend.dispose();
       this.renderMode=oldMode;
-      if(restorePreview){if(!quality){this.stateDirty=true;this.changedLayers.clear();}this.renderQuality=quality;this.paintTarget.dispose();this.paintTarget.samples=Math.min(4,this.renderer.capabilities.maxSamples);this.resize(old);this.render();}
       this.exporting=false;
+      if(restorePreview){if(!quality){this.stateDirty=true;this.changedLayers.clear();}this.renderQuality=quality;this.paintTarget.dispose();this.paintTarget.samples=oldSamples;this.resize(old);this.requestRender();this.render();}
     }
   }
   dispose() {

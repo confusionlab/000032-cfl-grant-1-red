@@ -1,6 +1,7 @@
+import {STUDIO_RENDER_SAMPLES} from './render-policy';
 import * as T from 'three';
 import {fullscreenVertex} from './shaders';
-export function subpixelSamples(count=16){
+export function subpixelSamples(count=STUDIO_RENDER_SAMPLES){
  const radical=(index:number,base:number)=>{let value=0,scale=1;while(index>0){scale/=base;value+=(index%base)*scale;index=Math.floor(index/base);}return value;};
  // A bounded pixel filter, independent of brush density or scene dimensions.
  return Array.from({length:count},(_,i)=>new T.Vector2(((radical(i+1,2)+.5)%1)-.5,((radical(i+1,3)+2/3)%1)-.5));

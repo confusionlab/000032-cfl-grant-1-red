@@ -45,6 +45,7 @@ let sceneOverrides: Settings = {};
 let global: Settings = {};
 let baseline: Record<string, Settings> = {};
 let editTimer: number | undefined;
+function cancelPendingEdit(){window.clearTimeout(editTimer);editTimer=undefined;}
 let duration = 5;
 let exportedImageUrl:string|undefined;
 let animation:ReturnType<typeof installAnimationStudio>|undefined;
@@ -93,7 +94,7 @@ function receiveProject(snapshot:ProjectSnapshot){
  animationBanks.clear();cacheStyles();
  const saved=activeParameterMark?findCameraStyle(activeParameterMark,cameraStyles)?.preset:projectSync?.get<Preset>(currentProfileKey());
  if(saved&&stableStringify(saved)!==stableStringify(currentPreset())){
-  receivingProject=true;try{window.clearTimeout(editTimer);applyPreset(saved);}finally{receivingProject=false;}
+  receivingProject=true;try{cancelPendingEdit();applyPreset(saved);}finally{receivingProject=false;}
  }
  animation?.stylesChanged();
 }
@@ -119,7 +120,7 @@ function migrateBrowserStyles(){
 $('#storage-retry').onclick=()=>void projectSync?.retry();
 $('#storage-use-saved').onclick=()=>void projectSync?.resolveConflict(false);
 $('#storage-keep-draft').onclick=()=>void projectSync?.resolveConflict(true);
-$('#save-project').onclick=()=>{window.clearTimeout(editTimer);apply();saveStudioPreferences();void projectSync?.retry();};
+$('#save-project').onclick=()=>{cancelPendingEdit();apply();saveStudioPreferences();void projectSync?.retry();};
 
 function nativeBank(sequence:Sequence):SettingsBank {
  const layers:Record<string,Settings>={};
@@ -214,6 +215,7 @@ function getValue(key: string) {
 }
 
 function apply() {
+  engine.previewEditPending=false;
   invalidateExport();
   for (const l of shot.layers) engine.updateLayer(l.name, effective(l.name));
   storeMark();
@@ -225,9 +227,8 @@ function edit(control: Control, value: number | boolean) {
   try {
     styleRestoreBlocked=false;
     owner()[control.label] = validateSetting(value, control);
-    storeMark();
-    window.clearTimeout(editTimer);
-    editTimer = window.setTimeout(apply, 50);
+    engine.previewEditPending=true;engine.previewRevision++;
+    if(editTimer===undefined)editTimer=window.setTimeout(()=>{editTimer=undefined;apply();},16);
     return true;
   } catch (e) {
     toast(String(e));
@@ -418,7 +419,7 @@ document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach(
 
 $('#export').title='Export full-resolution 4K paint.';
 $("#export").onclick = async () => {
-  window.clearTimeout(editTimer); apply();
+  cancelPendingEdit(); apply();
   const width=STUDIO_RENDER_WIDTH,qualityName='4K';
   animation?.freeze();engine.playing=false;$('#play').textContent='▶';
   const button = $<HTMLButtonElement>("#export");
@@ -427,7 +428,7 @@ $("#export").onclick = async () => {
   for(const part of ['.toolbar','.footer','.sidebar','#pigment-toggle','#camera-grid','#edit-marks'])$(part).setAttribute('inert','');
   button.textContent = "Rendering…";
   try {
-    const blob=await engine.exportPng(width,studioRenderSamples(animation?.selected?.appearance),true,(done,total)=>{button.textContent=`Rendering ${done}/${total}`;$('#stage-note').textContent=`${width} px · sample ${done}/${total}`;});
+    const blob=await engine.exportPng(width,studioRenderSamples(),true,(done,total)=>{button.textContent=`Rendering ${done}/${total}`;$('#stage-note').textContent=`${width} px · sample ${done}/${total}`;});
     if(exportedImageUrl)URL.revokeObjectURL(exportedImageUrl);exportedImageUrl=URL.createObjectURL(blob);
     const sphere=animation?.selected?.colorOccluderMesh?($<HTMLInputElement>('#pigment-enabled').checked?'_sphere':'_base'):'';
     const link=$<HTMLAnchorElement>("#export-download");link.href=exportedImageUrl;link.download=animation?.active?`CustomPaint_${animation.selected?.id}_${animation.selected?.frames[animation.index].frame}${sphere}_4K.png`:'CustomPaint_4K.png';link.textContent='Download '+qualityName;link.classList.remove('hidden');
@@ -461,7 +462,7 @@ $("#reset").onclick = () => {
 
 $("#save-settings").onclick = () => {
   if(activeParameterMark){
-   window.clearTimeout(editTimer);apply();storeMark();
+   cancelPendingEdit();apply();storeMark();
    download(new Blob([JSON.stringify({schema:markStorage,marks:cameraStyles},null,2)],{type:'application/json'}),'simple-blender-camera-styles.json');return;
   }
   download(
@@ -565,7 +566,7 @@ async function start() {
       $("#load-message").textContent = message;
     });
     for(const l of shot.layers)engine.setLayerVisible(l.name,!white?.hiddenLayers?.includes(l.name));apply();
-    animation=installAnimationStudio(engine,{profile:s=>{animationProfile(s);queueMicrotask(saveStudioPreferences);},message:()=>{},invalidate:invalidateExport,flush:()=>{window.clearTimeout(editTimer);apply();},layout:()=>{invalidateExport();$('#canvas-wrap').style.aspectRatio=String(engine.aspect);},preset:currentPreset,presetFor,applyPreset,layerProperties:name=>copyLayerProperties(effective(name),controls),applyLayerProperties:(name,value)=>applyPreset(presetWithLayerProperties(currentPreset(),name,value,controls,shot.layers.map(l=>l.name))),project:projectSync});
+    animation=installAnimationStudio(engine,{profile:s=>{animationProfile(s);queueMicrotask(saveStudioPreferences);},message:()=>{},invalidate:invalidateExport,flush:()=>{cancelPendingEdit();apply();},layout:()=>{invalidateExport();$('#canvas-wrap').style.aspectRatio=String(engine.aspect);},preset:currentPreset,presetFor,applyPreset,layerProperties:name=>copyLayerProperties(effective(name),controls),applyLayerProperties:(name,value)=>applyPreset(presetWithLayerProperties(currentPreset(),name,value,controls,shot.layers.map(l=>l.name))),project:projectSync});
     $('#load-message').textContent = 'Opening Simple Blender · 00_EDIT…';
     await animation.enter();
     if (!animation.active || animation.selected?.id !== 'simple-edit' || !engine.sequenceActive)
@@ -573,7 +574,7 @@ async function start() {
     $("#loading").classList.add("hidden");
     for (const id of ["#save-settings", "#export"])
       $<HTMLButtonElement>(id).disabled = false;
-    installBlenderRefresh({project:projectSync,flush:()=>{window.clearTimeout(editTimer);apply();saveStudioPreferences();},freeze:()=>animation?.freeze()});
+    installBlenderRefresh({project:projectSync,flush:()=>{cancelPendingEdit();apply();saveStudioPreferences();},freeze:()=>animation?.freeze()});
     $("#canvas-wrap").style.aspectRatio = String(engine.aspect);
 
     if(new URLSearchParams(location.search).get('diagnostic')==='visibility'){
@@ -589,7 +590,7 @@ async function start() {
       $("#generation").textContent =
         engine.generationMs.toFixed(1) + " ms submit";
       $("#performance").textContent =
-        `${engine.canvas.width} × ${engine.canvas.height} · ${engine.lastMs.toFixed(1)} ms CPU`+(animation?.selected?.appearance==='original-demo/1'&&engine.renderMode==='paint'?` · ${engine.previewSampleCount}/${engine.previewSampleLimit} samples`:'');
+        `${engine.canvas.width} × ${engine.canvas.height} · ${engine.lastMs.toFixed(1)} ms CPU`+(animation?.selected?.appearance==='original-demo/1'&&engine.renderMode==='paint'&&!engine.sourcePreviewActive?(engine.previewSettled?' · Final quality':` · Refining ${engine.previewSampleCount}/${engine.previewSampleLimit}`):'');
 
       if(!animation?.active)$("#clock").textContent = `${Math.floor(engine.time / 60)
         .toString()

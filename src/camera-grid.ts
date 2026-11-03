@@ -22,13 +22,17 @@ export class CameraGrid {
   private active = false;
   private selected = 0;
   private columns = 3;
+  private liveCanvas?:HTMLCanvasElement;
+  private canvasHome?:HTMLElement;
+  private rendering?:AbortController;
+  private quietUntil=0;
   constructor(
     private root: HTMLElement,
     private hooks: {
       select: (index: number) => void;
       request: (
         mark: PreviewMark,
-      ) => Promise<{ key: string; render: () => Promise<Blob> }>;
+      ) => Promise<{ key: string; render: (signal?:AbortSignal) => Promise<Blob> }>;
     },
   ) {
     this.observer = new IntersectionObserver(
@@ -80,6 +84,8 @@ export class CameraGrid {
     );
   }
   setMarks(marks: PreviewMark[]) {
+    this.rendering?.abort();
+    if(this.liveCanvas&&this.canvasHome)this.canvasHome.append(this.liveCanvas);
     this.revision++;
     this.observer.disconnect();
     this.visible.clear();
@@ -132,6 +138,8 @@ export class CameraGrid {
   }
   show(active: boolean) {
     this.active = active;
+    if(!active)this.rendering?.abort();
+    this.attachLiveCanvas();
     this.root.classList.toggle("hidden", !active);
     if (active) {
       this.select(this.selected);
@@ -140,7 +148,10 @@ export class CameraGrid {
     }
   }
   select(index: number, scroll = true) {
+    const previous=this.selected;
     this.selected = index;
+    this.attachLiveCanvas();
+    if(previous!==index&&this.visible.has(previous))this.pending.add(previous);
     this.cards.forEach((c, i) => {
       c.button.classList.toggle("selected", i === index);
       c.button.setAttribute("aria-pressed", String(i === index));
@@ -149,14 +160,29 @@ export class CameraGrid {
       this.cards[index]?.button.scrollIntoView({ block: "nearest" });
     if (this.cards[index]?.button.dataset.state === "error") {
       this.pending.add(index);
-      void this.pump();
     }
+    void this.pump();
   }
   refresh() {
+    this.quietUntil=performance.now()+150;this.rendering?.abort();
     this.revision++;
     for (const c of this.cards) c.revision = this.revision;
     for (const i of this.visible) this.pending.add(i);
     void this.pump();
+  }
+  setLiveCanvas(canvas:HTMLCanvasElement){this.liveCanvas=canvas;this.canvasHome=canvas.parentElement!;this.attachLiveCanvas();}
+  private attachLiveCanvas(){
+    if(!this.liveCanvas||!this.canvasHome)return;
+    const target=this.active?this.cards[this.selected]?.button.querySelector('.camera-card-media'):this.canvasHome;
+    this.liveCanvas.classList.toggle('camera-live-canvas',this.active);
+    target?.append(this.liveCanvas);
+  }
+  presentPreview(index:number,key:string,blob:Blob){
+    const card=this.cards[index];if(!card||!this.active||!this.visible.has(index))return;
+    if(card.key===key&&card.url){card.button.dataset.state='ready';card.note.textContent='';return;}
+    if(card.url)URL.revokeObjectURL(card.url);
+    card.url=URL.createObjectURL(blob);card.key=key;card.image.src=card.url;
+    card.button.dataset.state='ready';card.note.textContent='';
   }
   async cachedPreview(mark: PreviewMark) {
     const request = await this.hooks.request(mark);
@@ -167,6 +193,7 @@ export class CameraGrid {
     this.running = true;
     try {
       while (this.pending.size && this.active) {
+        if(performance.now()<this.quietUntil){await new Promise(resolve=>setTimeout(resolve,this.quietUntil-performance.now()));continue;}
         const i = [...this.pending].sort(
           (a, b) => Math.abs(a - this.selected) - Math.abs(b - this.selected),
         )[0];
@@ -177,20 +204,24 @@ export class CameraGrid {
         try {
           const request = await this.hooks.request(card.mark);
           if (revision !== card.revision || this.cards[i] !== card || !this.active || !this.visible.has(i)) continue;
+          if(this.liveCanvas&&i===this.selected){
+            const cached=await this.cache.get(request.key);
+            if(cached&&revision===card.revision&&this.active&&this.visible.has(i))this.presentPreview(i,request.key,cached);
+            continue;
+          }
           if (card.key === request.key) continue;
           card.button.dataset.state = "loading";
           card.note.textContent = card.url
             ? "Updating paint…"
             : "Painting preview…";
-          const blob = await this.cache.resolve(request.key, request.render);
+          const controller=new AbortController();this.rendering=controller;
+          let blob:Blob;
+          try{blob=await this.cache.resolve(request.key,()=>request.render(controller.signal));}
+          finally{if(this.rendering===controller)this.rendering=undefined;}
           if (revision !== card.revision || this.cards[i] !== card || !this.active || !this.visible.has(i)) continue;
-          if (card.url) URL.revokeObjectURL(card.url);
-          card.url = URL.createObjectURL(blob);
-          card.key = request.key;
-          card.image.src = card.url;
-          card.button.dataset.state = "ready";
-          card.note.textContent = "";
+          this.presentPreview(i,request.key,blob);
         } catch (error) {
+          if(error instanceof DOMException&&error.name==='AbortError')continue;
           if (revision === card.revision) {
             card.button.dataset.state = "error";
             card.note.textContent = "Preview unavailable · select to retry";

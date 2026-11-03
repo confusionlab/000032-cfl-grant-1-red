@@ -1,3 +1,4 @@
+import {STUDIO_RENDER_SAMPLES} from './render-policy';
 import * as T from 'three';
 import {loadBlenderDisplay} from './display';
 import {subpixelSamples,accumulationMaterial,accumulationTargets} from './sampling';
@@ -44,7 +45,7 @@ const outputMaterial=quad.material;
 const accumulation=accumulationTargets(4096,2160),blend=accumulationMaterial();
 async function render(){
  document.querySelector<HTMLAnchorElement>("#download")!.style.display="none";document.querySelector<HTMLButtonElement>("#export")!.disabled=true;document.querySelector<HTMLSelectElement>("#diagnostic")!.disabled=true;
- const samples=subpixelSamples(16);
+ const samples=subpixelSamples(STUDIO_RENDER_SAMPLES);
  for(let i=0;i<samples.length;i++){
   document.querySelector("#status")!.textContent=`Sampling ${i+1}/${samples.length}`;await new Promise(resolve=>setTimeout(resolve,0));
   alphaSample.value=i;jitter.value.set(samples[i].x*2/4096,samples[i].y*2/2160);blend.uniforms.uFilmOffset.value.copy(samples[i]);

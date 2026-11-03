@@ -257,7 +257,7 @@ kept instead of overwritten by startup defaults.
 Grid painting is lazy, prioritizes the selected/visible cards, and uses one
 separate paint renderer with the real original atlas and evaluated source inputs.
 Grid images always render at the same 4096 px width and film sample count as
-the 4K PNG export (16 samples, or 64 for original-demo inputs). Column count only
+the 4K PNG export (3 samples for every input). Column count only
 changes CSS fitting; one column fits the complete image without cropping. No reference
 PNG or Blender final render supplies thumbnail pixels.
 
@@ -299,6 +299,21 @@ textures. Raster cache failures fall back to the current session. Authored Studi
 settings use PC/Drive persistence; browser recovery remains available while the
 PC is unavailable. Timing sync still requires a Blender source re-export.
 
+Slider inputs apply the latest value every 16 ms instead of waiting for a pause
+in dragging. Base stroke size edits retain the same seed textures; density,
+seed, source changes and the curve safety budget still rebuild them as needed.
+The selected grid card hosts the live 4K canvas, just like Timeline. Other cards
+use cached images; their background painting yields during editing, and
+superseded thumbnail jobs cancel between samples.
+
+Previews progressively refine to the same 3 film samples and MSAA mode as the
+Studio PNG export. The footer distinguishes **Refining** from **Final quality**.
+Post controls reuse the accumulated linear image without repainting strokes.
+Settled 4K frames automatically populate the shared grid/timeline raster cache;
+cached camera images remain visible until the live frame finishes refining.
+Grid and timeline use the same edit-frame seed when Random Seed Per Frame is on.
+No lower-resolution path calculations or reduced-density strokes are used.
+
 ## Hardware end-to-end check
 
 The main Studio opens only Simple Blender's full `00_EDIT`. Demo libraries,
@@ -323,6 +338,9 @@ $env:CUSTOM_PAINT_TEST_STORE = '1'
 pnpm exec vite --host 127.0.0.1 --port 5187 --strictPort
 # In a second terminal:
 node tests/browser/camera-grid.mjs http://127.0.0.1:5187
+# Focused checks, using the same isolated store and private source inputs:
+node tests/browser/camera-grid.mjs http://127.0.0.1:5187 --preview-only
+node tests/browser/camera-grid.mjs http://127.0.0.1:5187 --scrub-only
 ```
 
 The runner follows the isolated Windows hardware Chrome setup above. It requires
@@ -331,7 +349,9 @@ ignored `local/camera-review/e2e/`. It tests visible thumbnails and captions,
 one-column fit, actual pixel changes after editing a cached style, button and
 keyboard copy/paste (including post and visibility), rapid seeks, portable bank
 download/upload, reload persistence, disk-cache reuse, lazy scrolling, the fixed
-full-edit input, 4K default, durable resolution choices and narrow-screen desktop emulation.
+full-edit input, fixed 4K output and narrow-screen desktop emulation. The preview
+checks compare decoded RGBA pixels against real 3-sample exports, verify live
+slider updates in both views, and check seed/post-processing reuse.
 It disables system-clipboard access in its own browser to exercise the in-app
 fallback without replacing the artist's Windows clipboard.
 

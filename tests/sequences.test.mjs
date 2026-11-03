@@ -5,6 +5,14 @@ const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
 const frame={frame:1,geometry:'dance/0001.bin',lighting:'dance/0001.exr',parts:[{role:2,offset:0,vertices:3}],camera:{matrixWorld:identity,projection:identity}};
 const manifest=()=>({schema:'custom-paint-animation/1',source:'test',shots:[{id:'dance',label:'Dance',fps:6,resolution:[2770,1080],frameRange:[1,1],frames:[structuredClone(frame)]}]});
 
+test('cancelled paint inputs skip requests or stop before validating and decoding large source buffers',async()=>{
+ let reads=0;const assets=new AnimationAssets(async()=>{reads++;return new ArrayBuffer(0);}),shot=manifest().shots[0];
+ const before=new AbortController();before.abort();
+ await assert.rejects(assets.frame(shot,frame,before.signal),{name:'AbortError'});assert.equal(reads,0);
+ const during=new AbortController(),pending=assets.frame(shot,frame,during.signal);during.abort();
+ await assert.rejects(pending,{name:'AbortError'});assert.equal(assets.stats.decodes,0);
+});
+
 test('source scrubbing reads only raw lighting and reuses decoded pixels with independent texture ownership',async()=>{
  const shot=JSON.parse(readFileSync('public/animation/original.json','utf8')).shots[0],frame=shot.frames[0],reads=[];
  const assets=new AnimationAssets(async path=>{

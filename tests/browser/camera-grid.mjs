@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 const url = process.argv[2] ?? "http://127.0.0.1:5173";
 const scrubOnly=process.argv.includes('--scrub-only');
+const previewOnly=process.argv.includes('--preview-only');
 const persistenceInfo = await (
   await fetch(new URL("/api/project-state", url))
 ).json();
@@ -191,6 +192,66 @@ async function testTimelineScrub(){
     await evaluate('customPaint.engine.setSequenceFrame=scrubCheck.setFrame;window.fetch=scrubCheck.fetch;delete window.scrubCheck');
   }
 }
+async function testAccuratePreview(){
+  const settled=()=>until(()=>evaluate('customPaint.engine.previewSettled'),'final-quality paint',180000);
+  await settled();
+  await until(()=>evaluate('customPaint.animation.gridCacheStats.timelineWrites>0'),'cached final-quality paint');
+  await evaluate(`window.previewPixels=async blob=>{const bitmap=await createImageBitmap(blob),c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(bitmap,0,0);bitmap.close();return ctx.getImageData(0,0,c.width,c.height).data;};
+    window.comparePreview=async()=>{const before=await new Promise(r=>customPaint.engine.canvas.toBlob(r,'image/png')),reference=await customPaint.engine.exportPng(4096,undefined,true,(done,total)=>window.previewExportSamples=total),a=await previewPixels(before),b=await previewPixels(reference);let max=0,squared=0;for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]);max=Math.max(max,d);squared+=d*d;}return {max,rmse:Math.sqrt(squared/a.length)};};`);
+  const baseline=await evaluate('comparePreview()');
+  assert.equal(baseline.max,0,JSON.stringify(baseline));
+  assert.equal(await evaluate('customPaint.engine.previewSampleLimit'),3);
+  assert.equal(await evaluate('window.previewExportSamples'),3);
+  check('settled 4K preview is pixel-identical to the 3-sample PNG export',baseline);
+  await settled();
+  const before=await evaluate('({samples:customPaint.engine.previewStats.sampleDraws,paths:customPaint.engine.pathStats.calculations})');
+  await setInput('#scope','POST','change');
+  await setInput('[data-post="noise"]','0.012');await settled();
+  const after=await evaluate('({samples:customPaint.engine.previewStats.sampleDraws,paths:customPaint.engine.pathStats.calculations})');
+  assert.deepEqual(after,before,'Post controls must reuse the accumulated image without a single paint sample or path calculation');
+  const post=await evaluate('comparePreview()');assert.equal(post.max,0,JSON.stringify(post));
+  check('post editing reuses the film instantly and remains pixel-identical to export',post);
+  await settled();await setInput('[data-post="noise"]','0');await settled();
+  await setInput('#scope','LAYER','change');
+  const slider=async view=>{
+    await settled();
+    const response=await evaluate(`(async()=>{
+      const e=customPaint.engine,input=document.querySelector('[data-key="Max Stroke Width"]'),base=Number(input.value),samples=e.previewStats.sampleDraws,uploads=e.geometryStats.seedUploads;let intermediate=false;
+      for(let i=1;i<=12;i++){input.value=String(base+i*.003);input.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,16));if(i<12&&e.settings.get('Red')['Max Stroke Width']!==base)intermediate=true;}
+      return {intermediate,draws:e.previewStats.sampleDraws-samples,uploads:e.geometryStats.seedUploads-uploads,base,target:base+.036,parent:e.canvas.parentElement.className};
+    })()`);
+    assert.equal(response.intermediate,true,'The slider must update before dragging stops');assert.ok(response.draws>0,'Paint must draw during continuous inputs');assert.equal(response.uploads,0,'Size edits must retain exactly the same seed textures');
+    await until(()=>evaluate(`Math.abs(customPaint.engine.settings.get('Red')['Max Stroke Width']-${response.target})<.00001`),'latest slider value applied');await settled();
+    const pixels=await evaluate('comparePreview()');assert.equal(pixels.max,0,JSON.stringify(pixels));
+    check(view+' sliders update during dragging, reuse seeds and finish pixel-identical to export',{...response,pixels});
+    await settled();await setInput('[data-key="Max Stroke Width"]',String(response.base));
+    await until(()=>evaluate(`customPaint.engine.settings.get('Red')['Max Stroke Width']===${response.base}`),'slider size restored');await settled();
+  };
+  await slider('timeline');
+  await evaluate('customPaint.set("Red","Random Seed Per Frame",true)');
+  await until(()=>evaluate('customPaint.engine.settings.get("Red")["Random Seed Per Frame"]===true'),'random seed edit applied');await settled();
+  const random=await evaluate('comparePreview()');assert.equal(random.max,0,JSON.stringify(random));
+  await settled();
+  await until(()=>evaluate('customPaint.animation.gridCacheStats.timelineRevision===customPaint.engine.previewRevision'),'cached randomized final preview');
+  await evaluate(`(async()=>{window.exactTimelineBlob=await new Promise(r=>customPaint.engine.canvas.toBlob(r,'image/png'));})()`);
+  const hits=await evaluate('customPaint.animation.fastPreviewHits');
+  await click('#mark-next');await waitIndex(1);await settled();
+  await click('#mark-prev');await waitIndex(0);
+  await until(()=>evaluate(`customPaint.animation.fastPreviewHits>${hits}`),'instant cached camera display');
+  await setInput('#camera-columns','1','change');await click('#camera-grid-view');await waitCard(0,4096);
+  const grid=await evaluate(`(async()=>{const a=await previewPixels(exactTimelineBlob),b=await previewPixels(await(await fetch(document.querySelector('.camera-card img').src)).blob());let max=0;for(let i=0;i<a.length;i++)max=Math.max(max,Math.abs(a[i]-b[i]));return {max,hits:customPaint.animation.fastPreviewHits,cache:customPaint.animation.gridCacheStats};})()`);
+  assert.equal(grid.max,0,JSON.stringify(grid));
+  check('timeline and grid reuse identical 4K pixels including edit-frame random seeds',grid);
+  assert.equal(await evaluate('customPaint.engine.canvas.closest(".camera-card")?.dataset.index'),'0');
+  await slider('grid');
+  await screenshot('accurate-cached-preview');
+  await click('#camera-timeline');await settled();
+  assert.equal(await evaluate('customPaint.engine.canvas.parentElement.id'),'canvas-wrap');
+  await evaluate('customPaint.set("Red","Random Seed Per Frame",false);delete window.previewPixels;delete window.comparePreview;delete window.exactTimelineBlob');
+  await until(()=>evaluate('customPaint.engine.settings.get("Red")["Random Seed Per Frame"]===false'),'random seed setting restored');
+  await settled();
+  await setInput('#camera-columns','3','change');
+}
 try {
   const port = await until(async () => {
     try {
@@ -259,8 +320,9 @@ try {
   assert.equal(await evaluate('customPaint.engine.canvas.width'), 4096);
   assert.equal(await evaluate('document.querySelectorAll(".brand,.crumb,[data-view=compare],#reference,#input-mode,#animation-library,#demo-scene,#load-animation,#import,#motion-test").length'), 0);
   check('simplified Studio opens only the full Simple Blender edit at 4K');
-  await testTimelineScrub();
-  if(!scrubOnly){
+  if(!previewOnly)await testTimelineScrub();
+  if(!scrubOnly)await testAccuratePreview();
+  if(!scrubOnly&&!previewOnly){
   assert.equal(await evaluate('document.querySelector(\'[data-key="Distance Stroke Scale"]\').value'), '0');
   const distanceBase=await evaluate('customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0)');
   await setInput('[data-key="Distance Stroke Scale"]','1');

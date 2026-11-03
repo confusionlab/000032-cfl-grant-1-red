@@ -394,7 +394,8 @@ export class AnimationAssets {
     validateLightingHeader(bytes,resolution);
     return this.decodeLighting(bytes,path);
   }
-  async frame(shot: Sequence, frame: SequenceFrame) {
+  async frame(shot: Sequence, frame: SequenceFrame, signal?:AbortSignal) {
+    signal?.throwIfAborted();
     const [
       geometry,
       image,
@@ -422,6 +423,7 @@ export class AnimationAssets {
         ? this.get(frame.transmissionLighting)
         : Promise.resolve(null),
     ]);
+    signal?.throwIfAborted();
     const topology = topologyBytes ? parseSourceTopology(topologyBytes) : null;
     const data = validateFrameGeometry(frame, geometry);
     validateLightingHeader(image, shot.resolution);

@@ -11,7 +11,7 @@ async function showStills() {
     if (!renderResponse.ok || !shotResponse.ok) throw new Error('The still manifest is unavailable.');
     const render = await renderResponse.json(), source: { shots: RenderedShot[] } = await shotResponse.json();
     if (render.state !== 'complete') throw new Error('The still set is incomplete.');
-    state.textContent = `${Object.keys(render.images).length} stills · 3840 × 1600 · 16 samples · ${render.gpu.renderer}`;
+    state.textContent = `${Object.keys(render.images).length} stills · 3840 × 1600 · ${render.samples??render.completed?.[0]?.samples??16} samples · ${render.gpu.renderer}`;
     for (const s of source.shots) {
       if (!Object.hasOwn(render.images, s.id) || !/^[\w-]+$/.test(s.id)) continue;
       const figure = document.createElement('figure'), caption = document.createElement('figcaption'), link = document.createElement('a'), img = document.createElement('img');
