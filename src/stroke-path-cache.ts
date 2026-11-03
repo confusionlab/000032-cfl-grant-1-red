@@ -10,7 +10,7 @@ export const appearanceOnly = new Set([
 ]);
 export function pathSettings(settings: Settings) {
   return Object.fromEntries(
-    Object.entries(settings).filter(([key]) => !appearanceOnly.has(key)),
+    Object.entries(settings).filter(([key, value]) => !appearanceOnly.has(key) && !(key === 'Distance Stroke Scale' && value === 0)),
   );
 }
 export function decodeStrokePaths(buffer: ArrayBuffer) {

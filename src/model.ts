@@ -59,6 +59,12 @@ export interface Control {
   max_value?: number;
   description?: string;
 }
+export const studioControls: Control[] = [{
+  identifier: 'studio_distance_stroke_scale',
+  label: 'Distance Stroke Scale',
+  type: 'NodeSocketFloat', value: 0, min_value: 0, max_value: 1,
+  description: '0 keeps current sizes. Increase for thicker, longer nearby strokes and smaller distant strokes. At 1, doubling camera depth halves both sizes (bounded to 1/8–4×). Sizes are unchanged at 10 scene units; background canvas is unchanged.',
+}];
 export const groups: Record<string, string[]> = {
   "Density and quality": [
     "Viewport Density",
@@ -78,6 +84,7 @@ export const groups: Record<string, string[]> = {
     "Max Stroke Width",
     "Width Threshold",
     "Min/Max Threshold",
+    "Distance Stroke Scale",
     "Min Stroke Opacity",
     "Max Stroke Opacity",
     "Opacity Threshold",
@@ -111,7 +118,7 @@ export const groups: Record<string, string[]> = {
  * appearance retains its existing guide/repair controls and settings bank. */
 export const originalGroups:Record<string,string[]>={
  "Density and quality":["Viewport Density","Render Density","Seed","Random Seed Per Frame","Curve Detail Level"],
- "Stroke shape":["Min Stroke Length","Max Stroke Length","Min Stroke Width","Max Stroke Width","Min/Max Threshold","Min Stroke Opacity","Max Stroke Opacity","Align Curve Direction","Wrapping","Smooth Iterations","Straighten","Direction Factor","Directional Flow"],
+ "Stroke shape":["Min Stroke Length","Max Stroke Length","Min Stroke Width","Max Stroke Width","Min/Max Threshold","Distance Stroke Scale","Min Stroke Opacity","Max Stroke Opacity","Align Curve Direction","Wrapping","Smooth Iterations","Straighten","Direction Factor","Directional Flow"],
  "Texture and color":["Oil Edge Firmness","Brush Contrast","Hue Vairation","Saturation Variation","Value Variation","Bump Strength","Canvas Strength","Canvas Scale"],
 };
 export const number = (s: Settings, key: string, fallback = 0) =>
@@ -123,7 +130,7 @@ export function resolveSettings(
   scene: Settings = {},
   layer: Settings = {},
 ): Settings {
-  return { ...global, ...profile, ...scene, ...layer };
+  return { 'Distance Stroke Scale': 0, ...global, ...profile, ...scene, ...layer };
 }
 export interface Preset {
   schema: "custom-paint-preset/1";

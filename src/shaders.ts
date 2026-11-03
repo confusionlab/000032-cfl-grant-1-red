@@ -1,4 +1,5 @@
 import {BVHShaderGLSL} from 'three-mesh-bvh';
+import {distanceStrokeGLSL} from './distance-strokes';
 export const fullscreenVertex = `precision highp float;in vec3 position;out vec2 vUv;void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0,1);}`;
 export const common = `
 precision highp float;precision highp int;
@@ -64,8 +65,9 @@ nativeNearestPosition=best.xy;return vec4(cos(best.w),sin(best.w),sqrt(d),1.);}
 export const originalStateFragment=common+`
 in vec2 vUv;uniform sampler2D uSeeds,uSeedStyle,uSeedShape,uLabels,uGuide,uGuideSurface,uSourceDepth;uniform vec2 uGuideSize,uSourceProjection,uDepthRange;
 uniform float uAspect,uLayer,uMinMax,uNativeSeedDepth;uniform vec4 uLengths,uWidths,uOpacity,uDirection;
+uniform float uDistanceScale;
 layout(location=0)out vec4 state0;layout(location=1)out vec4 state1;layout(location=2)out vec4 state2;layout(location=3)out vec4 state3;
-`+nativeNearestContour+`
+`+nativeNearestContour+distanceStrokeGLSL+`
 float contrast(float x,float f){float low=.99*clamp((f-.5)*2.,0.,1.),high=.01+.99*clamp(f*2.,0.,1.);return clamp((x-low)/max(1e-8,high-low),0.,1.);}
 void main(){
  state0=vec4(0);state1=vec4(0);state2=vec4(0);state3=vec4(0);
@@ -82,6 +84,9 @@ void main(){
  float t=contrast(rawThreshold,uMinMax);
  float len=mix(uLengths.x,uLengths.y,t)*uSourceProjection.y*.05;
  float width=mix(uWidths.x,uWidths.y,t)*uSourceProjection.y*.01*(1.+random.w*.5);
+ float seedDepth=uNativeSeedDepth>.5?seed.w-.5:frontDepth;
+ float distanceScale=uLayer==1.?1.:distanceStrokeScale(seedDepth,uDistanceScale);
+ len*=distanceScale;width*=distanceScale;
  float opacity=mix(uOpacity.x,uOpacity.y,t);vec2 tangent=g.xy;if(length(tangent)<.1)tangent=vec2(0,1);
  vec2 aligned=direction(uDirection.x);if(dot(tangent,aligned)<0.)tangent=-tangent;tangent=mix(tangent,aligned,uDirection.y);
  float angle=atan(tangent.x,tangent.y);float sourceDepth=uNativeSeedDepth>.5?seed.w-.5:max(.1,frontDepth);if(uLayer==1.)sourceDepth=1000.;
@@ -125,9 +130,11 @@ void main(){ivec2 pixel=ivec2(gl_FragCoord.xy);int row=pixel.y/int(uStateSize.y)
 
 export const stateFragment =
 
-  common + `precision highp usampler2D;precision highp isampler2D;`+BVHShaderGLSL.common_functions+BVHShaderGLSL.bvh_struct_definitions+BVHShaderGLSL.bvh_ray_functions+
+  common + distanceStrokeGLSL + `precision highp usampler2D;precision highp isampler2D;`+BVHShaderGLSL.common_functions+BVHShaderGLSL.bvh_struct_definitions+BVHShaderGLSL.bvh_ray_functions+
+
   `
-uniform BVH uOwnBVH,uSceneBVH;uniform float uUseSurface;
+uniform BVH uOwnBVH,uSceneBVH;uniform float uUseSurface,uDistanceScale;
+
 bool surfaceHit(BVH tree,vec2 p,out float distance){uvec4 indices=uvec4(0);vec3 normal=vec3(0),bary=vec3(0);float side=0.;distance=1e20;return bvhIntersectFirstHit(tree,vec3(p,1),vec3(1e-9,1e-9,-1),indices,normal,bary,side,distance);}
 
 in vec2 vUv;
@@ -158,7 +165,10 @@ void main(){
  vec4 randomShape=texelFetch(uSeedShape,ivec2(gl_FragCoord.xy),0);vec4 randomStyle=texelFetch(uSeedStyle,ivec2(gl_FragCoord.xy),0);
  if(uUseCoverage>.5){uint k=uint(uSeed+uFrame);randomShape=vec4(bfloat(k+11u,fillID),bfloat(k+23u,fillID),bfloat(k+37u,fillID),bfloat(k+43u,fillID));randomStyle=vec4(bstyle(fillID),bfloat(0u,fillID));}
  float len=mix(uLengths.x,uLengths.y,bias(randomShape.x,uLengths.z))*.1;
- float width=mix(uWidths.x,uWidths.y,bias(randomShape.y,uWidths.z))*.01;
+ float width=mix(uWidths.x,uWidths.y,bias(randomShape.y,uWidths.z))*.01;
+ float distanceScale=uLayer==1.?1.:distanceStrokeScale(sourceDepth,uDistanceScale);
+ len*=distanceScale;width*=distanceScale;
+
  float opacity=mix(uOpacity.x,uOpacity.y,bias(randomShape.z,uOpacity.z));
  float rnd=randomShape.w;float angle=uDirection.x+mix(rnd*2.*PI,(rnd-.5)*uDirection.y,uDirection.z);
  vec2 axis=direction(angle);float fitted=0.;vec2 shift=vec2(0);

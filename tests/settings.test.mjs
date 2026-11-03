@@ -6,6 +6,7 @@ import {
   resolveSettings,
   parsePreset,
   groups,
+  studioControls,
 } from "../src/model.ts";
 const controls = JSON.parse(
   readFileSync(new URL("../public/shot/controls.json", import.meta.url)),
@@ -26,6 +27,7 @@ test("project/profile/scene/layer precedence and return to inheritance", () => {
     scene = { length: 3 },
     layer = { width: 4 };
   assert.deepEqual(resolveSettings(global, profile, scene, layer), {
+    'Distance Stroke Scale': 0,
     width: 4,
     length: 3,
   });
@@ -44,12 +46,12 @@ test("all exported layer settings survive real inheritance without flattening", 
         shot.sceneOverrides,
         l.overrides,
       ),
-      l.settings,
+      {'Distance Stroke Scale':0,...l.settings},
     );
 });
-test("every visible paint slider exists in original Blender metadata", () => {
+test("every visible paint slider has Blender or Studio metadata", () => {
   for (const names of Object.values(groups))
-    for (const name of names) assert.ok(find(name), name);
+    for (const name of names) assert.ok(find(name) ?? studioControls.find(c=>c.label===name), name);
 });
 test("preset validation is atomic, bounded and copies the input", () => {
   const p = {

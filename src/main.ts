@@ -17,6 +17,7 @@ import {
   type Preset,
   groups,
   originalGroups,
+  studioControls,
   validateSetting,
   resolveSettings,
   parsePreset,
@@ -543,6 +544,7 @@ async function start() {
       }),
       fetch("/shot/controls.json").then((r) => r.json()),
     ]);
+    controls = [...controls.filter(c => !studioControls.some(s => s.label === c.label)), ...studioControls];
 
     global = structuredClone(shot.global);
     sceneOverrides = structuredClone(shot.sceneOverrides ?? {});

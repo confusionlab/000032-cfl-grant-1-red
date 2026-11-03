@@ -147,6 +147,7 @@ class StrokeLayer {
       uContourExtra: uniform(v4()),
       uColorVariation: uniform(v4()),
       uThreshold: uniform(0.5),
+      uDistanceScale: uniform(0),
       uMinMax: uniform(0.2),
       uStraighten: uniform(0),
       uCoveragePass: uniform(coveragePass),
@@ -429,6 +430,7 @@ class StrokeLayer {
       num(s, "Surface Flow", 0.25),
     );
     u.uMinMax.value = num(s, "Min/Max Threshold", 0.2);
+    u.uDistanceScale.value = num(s, "Distance Stroke Scale");
     u.uStraighten.value = num(s, "Straighten");
     u.uSeed.value = num(s, "Seed");
     u.uContourExtra.value = v4(

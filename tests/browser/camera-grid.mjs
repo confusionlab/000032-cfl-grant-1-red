@@ -98,6 +98,7 @@ const ready = () =>
   );
 const click = (selector) =>
   evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+const setInput = (selector,value,event='input') => evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});el.value=${JSON.stringify(value)};el.dispatchEvent(new Event(${JSON.stringify(event)},{bubbles:true}));})()`);
 async function key(key, code, modifiers = 0) {
   await evaluate("document.activeElement?.blur()");
   await cdp("Input.dispatchKeyEvent", {
@@ -210,6 +211,36 @@ try {
   assert.equal(await evaluate('customPaint.engine.canvas.width'), 4096);
   assert.equal(await evaluate('document.querySelectorAll(".brand,.crumb,[data-view=compare],#reference,#input-mode,#animation-library,#demo-scene,#load-animation,#import,#motion-test").length'), 0);
   check('simplified Studio opens only the full Simple Blender edit at 4K');
+  assert.equal(await evaluate('document.querySelector(\'[data-key="Distance Stroke Scale"]\').value'), '0');
+  await setInput('#quality','1280','change');
+  await until(()=>evaluate('customPaint.engine.canvas.width===1280'),'distance test resolution');
+  const distanceBase=await evaluate('customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0)');
+  await setInput('[data-key="Distance Stroke Scale"]','1');
+  await until(()=>evaluate('customPaint.engine.settings.get("Red")["Distance Stroke Scale"]===1&&!customPaint.engine.stateDirty'),'distance scaling applied');
+  const distanceEnabled=await evaluate('customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0)');
+  assert.notEqual(distanceEnabled.find(s=>s.layer==='Red').stateHash,distanceBase.find(s=>s.layer==='Red').stateHash);
+  for(const layer of distanceBase.filter(s=>s.layer!=='Red'))assert.deepEqual(distanceEnabled.find(s=>s.layer===layer.layer),layer);
+  await setInput('[data-key="Distance Stroke Scale"]','0');
+  await until(()=>evaluate('customPaint.engine.settings.get("Red")["Distance Stroke Scale"]===0&&!customPaint.engine.stateDirty'),'distance scaling disabled');
+  assert.deepEqual(await evaluate('customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0)'),distanceBase);
+  const distanceMath=await evaluate(String.raw`(async()=>{
+    const {distanceStrokeGLSL}=await import('/src/distance-strokes.ts');
+    const gl=document.createElement('canvas').getContext('webgl2');
+    if(!gl.getExtension('EXT_color_buffer_float'))throw Error('Float GPU target required');
+    const shader=(type,source)=>{const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;};
+    const p=gl.createProgram();
+    gl.attachShader(p,shader(gl.VERTEX_SHADER,'#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}'));
+    gl.attachShader(p,shader(gl.FRAGMENT_SHADER,'#version 300 es\nprecision highp float;\n'+distanceStrokeGLSL+'\nout vec4 color;void main(){color=vec4(distanceStrokeScale(5.,1.),distanceStrokeScale(10.,1.),distanceStrokeScale(20.,1.),distanceStrokeScale(5.,0.));}'));
+    gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+    const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,1,1);
+    const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+    gl.viewport(0,0,1,1);gl.useProgram(p);gl.drawArrays(gl.TRIANGLES,0,3);const out=new Float32Array(4);gl.readPixels(0,0,1,1,gl.RGBA,gl.FLOAT,out);
+    const error=gl.getError();gl.getExtension('WEBGL_lose_context')?.loseContext();return {values:[...out],error};
+  })()`);
+  assert.equal(distanceMath.error,0);assert.deepEqual(distanceMath.values,[2,1,.5,1]);
+  check('GPU distance falloff, per-layer sizing and exact disabled output',distanceMath);
+  await setInput('#quality','4096','change');
+  await until(()=>evaluate('customPaint.engine.canvas.width===4096'),'restored resolution');
   const count = await evaluate(
     'document.querySelectorAll(".camera-card").length',
   );
