@@ -11,6 +11,7 @@ const url = process.argv[2] ?? "http://127.0.0.1:5173";
 const scrubOnly=process.argv.includes('--scrub-only');
 const previewOnly=process.argv.includes('--preview-only');
 const mainLayerOnly=process.argv.includes('--main-layer-only');
+const cameraClipOnly=process.argv.includes('--camera-clip-only');
 const persistenceInfo = await (
   await fetch(new URL("/api/project-state", url))
 ).json();
@@ -356,10 +357,56 @@ try {
   assert.equal(await evaluate('customPaint.engine.canvas.width'), 4096);
   assert.equal(await evaluate('document.querySelectorAll(".brand,.crumb,[data-view=compare],#reference,#input-mode,#animation-library,#demo-scene,#load-animation,#import,#motion-test").length'), 0);
   check('simplified Studio opens only the full Simple Blender edit at 4K');
+  if(cameraClipOnly){
+    const review=await(await fetch(new URL('/camera-review/review.json',url))).json();
+    const sourceBefore=createHash('sha256').update(await fs.readFile(review.source)).digest('hex');
+    const readState=async()=>await(await fetch(new URL('/api/camera-clips',url))).json();
+    await until(()=>evaluate('!!document.querySelector("#export-camera-clip")&&!document.querySelector("#export-camera-clip").disabled'),'clip export button');
+    // Cancel an owned job, then prove it released the PC export lock.
+    const previous=await readState();await click('#export-camera-clip');
+    const cancelled=await until(async()=>{const s=await readState();if(s.phase==='error')throw Error(s.message);return s.id&&s.id!==previous.id?s:null;},'clip starts');
+    await until(()=>evaluate('!document.querySelector("#cancel-camera-clip").classList.contains("hidden")&&!document.querySelector("#cancel-camera-clip").disabled'),'cancel button');
+    await click('#cancel-camera-clip');
+    await until(async()=>{const s=await readState();if(s.phase==='error')throw Error(s.message);return s.phase==='cancelled';},'clip cancelled',120000);
+    check('camera clip cancellation stops only the isolated PC job',cancelled.id);
+    await setInput('#parameter-mark','8','change');await waitIndex(8);
+    await until(()=>evaluate('!document.querySelector("#export-camera-clip").disabled'),'camera range ready');
+    const point=await evaluate('customPaint.animation.cameraPoint');assert.deepEqual(point.editRange,[451,460]);
+    const approvalFrame=await evaluate('customPaint.animation.selected.frames[customPaint.animation.index].frame');
+    const approvalHash=await evaluate(`(async()=>{const blob=await customPaint.engine.exportRgba(4096,3,false);const bytes=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());return [...new Uint8Array(bytes)].map(v=>v.toString(16).padStart(2,'0')).join('');})()`);
+    const approvalRaw=Buffer.from((await evaluate(`(async()=>{const blob=await customPaint.engine.exportRgba(4096,3,false);return new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(blob);});})()`)),'base64');
+    await fs.writeFile(path.join(directory,'studio-approval.rgba'),approvalRaw);
+    await click('#export-camera-clip');
+    const started=await until(async()=>{const s=await readState();if(s.phase==='error')throw Error(s.message);return s.id!==cancelled.id&&s.id?s:null;},'second clip starts');
+    // Keep browsing while the frozen export paints. Reload also recovers PC progress.
+    await setInput('#parameter-mark','9','change');await waitIndex(9);
+    await cdp('Page.reload');await ready();
+    let lastProgress='';
+    const completed=await until(async()=>{const s=await readState();if(s.phase==='error'||s.phase==='cancelled')throw Error(s.message);const progress=`${s.phase} ${s.done}/${s.total}`;if(progress!==lastProgress){console.log('CLIP_PROGRESS',progress);lastProgress=progress;}return s.phase==='complete'?s:null;},'animated clip complete',600000);
+    assert.equal(completed.id,started.id);assert.equal(completed.verifiedFrames,10);assert.equal(completed.samples,3);
+    assert.equal(completed.width,4096);assert.equal(completed.height,1708);assert.equal(completed.fps,12);assert.equal(completed.audio,true);
+    assert.match(completed.graphics,/RTX 5090/i);
+    await until(()=>evaluate('!document.querySelector("#camera-clip-download").classList.contains("hidden")'),'clip download button');
+    const clip=await fetch(new URL(`/api/camera-clips/${completed.id}/download`,url));assert.equal(clip.status,200);assert.match(clip.headers.get('content-type'),/video\/mp4/);
+    const bytes=Buffer.from(await clip.arrayBuffer());assert.equal(bytes.subarray(4,8).toString(),'ftyp');
+    await fs.writeFile(path.join(directory,completed.outputName),bytes);
+    const jobDirectory=path.join(persistenceInfo.storage.path.replace(/[/\\]project-state\.json$/,''),'Camera Clips',completed.id);
+    const checksums=(await fs.readFile(path.join(jobDirectory,'frame-checksums.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(checksums.map(s=>s.editFrame),Array.from({length:10},(_,i)=>451+i));
+    // Animation can contain authored holds. It must still include every frame.
+    assert.ok(new Set(checksums.map(s=>s.sha256)).size>1,'the output must not repeat one approval still');
+    const paintedRaw=await fs.readFile(path.join(jobDirectory,'approval.rgba'));
+    let maxDifference=0,difference=0,changed=0;for(let i=0;i<approvalRaw.length;i++){const delta=Math.abs(approvalRaw[i]-paintedRaw[i]);maxDifference=Math.max(maxDifference,delta);difference+=delta;if(delta)changed++;}
+    check('Studio/clip pixel comparison',{approvalFrame,approvalHash,clipHash:checksums.find(s=>s.editFrame===approvalFrame).sha256,maxDifference,meanDifference:difference/approvalRaw.length,changed});
+    assert.ok(maxDifference<=1&&difference/approvalRaw.length<0.001,'the same frame/style must match Studio within GPU byte rounding');
+    assert.equal(createHash('sha256').update(await fs.readFile(review.source)).digest('hex'),sourceBefore);
+    check('every range frame is painted at 4K/3 samples, original FPS, aligned music, downloadable MP4',completed);
+    await screenshot('camera-clip-complete');
+  }
   if(mainLayerOnly)await testMainCharacters();
-  if(!previewOnly&&!mainLayerOnly)await testTimelineScrub();
-  if(!scrubOnly&&!mainLayerOnly)await testAccuratePreview();
-  if(!scrubOnly&&!previewOnly&&!mainLayerOnly){
+  if(!previewOnly&&!mainLayerOnly&&!cameraClipOnly)await testTimelineScrub();
+  if(!scrubOnly&&!mainLayerOnly&&!cameraClipOnly)await testAccuratePreview();
+  if(!scrubOnly&&!previewOnly&&!mainLayerOnly&&!cameraClipOnly){
   assert.equal(await evaluate('document.querySelector(\'[data-key="Distance Stroke Scale"]\').value'), '0');
   const distanceBase=await evaluate('customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0)');
   await setInput('[data-key="Distance Stroke Scale"]','1');

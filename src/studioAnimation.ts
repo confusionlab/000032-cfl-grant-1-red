@@ -720,6 +720,12 @@ export function installAnimationStudio(
     get index() {
       return index;
     },
+    get cameraPoint() {
+      const mark=previewMarks()?.[index];
+      // Clip export uses the edit's FPS and trims, never sparse approval stills.
+      if(!mark?.clip||seeking||scrubbing||exporting)return null;
+      return {markId:mark.source.parameterMark.markId,editRange:[...mark.range],fps:selected!.fps};
+    },
     enter,
     selectLayer,
     syncSelection,

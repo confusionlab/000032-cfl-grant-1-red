@@ -10,6 +10,7 @@ import {cameraRecords,profileKey,type ProjectSnapshot,type StudioPreferences} fr
 import {stableStringify} from './camera-marks';
 import {copyLayerProperties,presetWithLayerProperties} from './layer-properties';
 import {installBlenderRefresh} from './blender-refresh';
+import {installCameraClipExport} from './camera-clip';
 import {STUDIO_RENDER_WIDTH, studioRenderSamples} from './render-policy';
 
 import {
@@ -575,6 +576,7 @@ async function start() {
     for (const id of ["#save-settings", "#export"])
       $<HTMLButtonElement>(id).disabled = false;
     installBlenderRefresh({project:projectSync,flush:()=>{cancelPendingEdit();apply();saveStudioPreferences();},freeze:()=>animation?.freeze()});
+    installCameraClipExport({point:()=>animation?.cameraPoint??null,preset:currentPreset,flush:()=>{cancelPendingEdit();apply();},project:projectSync});
     $("#canvas-wrap").style.aspectRatio = String(engine.aspect);
 
     if(new URLSearchParams(location.search).get('diagnostic')==='visibility'){

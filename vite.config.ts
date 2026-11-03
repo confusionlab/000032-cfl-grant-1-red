@@ -4,8 +4,9 @@ import { tailnetHosts } from './tools/tailnet-hosts.mjs';
 import { projectStoragePlugin } from './tools/project-store.mjs';
 import { geometryCachePlugin } from './tools/geometry-cache.mjs';
 import { blenderRefreshPlugin } from './tools/blender-refresh.mjs';
+import { cameraClipPlugin } from './tools/camera-clips.mjs';
 export default defineConfig({
-  plugins:[projectStoragePlugin(),geometryCachePlugin(),blenderRefreshPlugin(),{
+  plugins:[projectStoragePlugin(),geometryCachePlugin(),blenderRefreshPlugin(),cameraClipPlugin(),{
     name:'manual-refresh-source-invalidation',
     configureServer(server){
       const source=resolve('src').replaceAll('\\','/')+'/';
@@ -39,6 +40,7 @@ export default defineConfig({
         duets: resolve("duets.html"),
         cameraReview: resolve("camera-review.html"),
         cameraStills: resolve("camera-stills.html"),
+        cameraClipRender: resolve("camera-clip-render.html"),
         oilLab: resolve("oil-lab.html"),
         calibration: resolve("calibration.html"),
         postCalibration: resolve("post-calibration.html"),

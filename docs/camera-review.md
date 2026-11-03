@@ -322,7 +322,46 @@ lighting files, camera identities and saved paint presets remain unchanged.
 Role changes invalidate derived caches and old depth groups are recalculated;
 the two heroes retain separate contour boundaries and their source colors.
 
-## Hardware end-to-end check
+## Export one camera point as an animated clip
+
+Select a camera point in the grid or timeline, then click **Export camera clip**.
+Studio exports every frame from that point's first through last edit frame,
+inclusive, at the original 00_EDIT FPS. The result is a painted MP4, 4096 px wide,
+with the same three paint samples as Studio. The height fits the source aspect;
+MP4 adds at most one bottom padding row to satisfy its even-dimension format.
+The selected point's complete paint style (all layers, visibility and post) is
+captured when export starts. Music from 00_EDIT is mixed for exactly that range.
+
+This uses the **last imported Blender snapshot**. Click **Refresh from Blender**
+first to include subsequent Blender edits. Export never touches the live scene,
+installs an add-on, or writes over an original blend. A PC job makes its own
+snapshot copy, evaluates animated geometry and raw lighting for each source
+frame, and paints with the original brush in isolated hardware Chromium.
+It does not turn the sparse camera approval stills into a slideshow.
+
+The PC keeps rendering if you switch points, edit styles, or close/reload Studio.
+Progress, **Cancel clip**, and **Download camera clip** are shared across devices.
+Keep the PC and app server running. Only one camera clip runs at once; completed
+MP4s and job receipts remain under `Paint Studio/Camera Clips` in the configured
+private PC/Drive data folder. Only the latest clip is shown in the download UI.
+Source inputs use one-frame acknowledgements, so temporary mesh/EXR disk usage
+does not grow with the clip's length. MP4 is published only after decoding it and
+checking that every expected frame is present. Interrupted workers release their
+lock on the next status/start check; partial videos are never offered as complete.
+
+For the real GPU clip test, also set `CUSTOM_PAINT_CLIP_TEST=1` on the isolated
+test server, then run:
+
+```powershell
+node tests/browser/camera-grid.mjs http://127.0.0.1:5187 --camera-clip-only
+```
+
+It checks cancellation, a full ten-frame camera range, Studio paint pixels
+at its approval frame (within one byte of GPU rounding), original FPS, music, download, reloading/switching points
+while exporting, and preservation of the imported source. Generated files and
+evidence stay in ignored `local/` folders.
+
+## Hardware end-to-end check (Studio)
 
 The main Studio opens only Simple Blender's full `00_EDIT`. Demo libraries,
 individual source scenes, animation/glTF import and Compare are no longer Studio
