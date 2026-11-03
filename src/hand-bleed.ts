@@ -8,6 +8,9 @@ export interface HandBleed {
   start: number;
   peak: number;
   end: number;
+  /** Optional anatomical boundary. Legacy snapshots retain their original sphere. */
+  arm?: { start: number[]; end: number[]; radius: number }[];
+  armFeather?: number;
 }
 export function validateHandBleed(value: HandBleed) {
   if (
@@ -31,6 +34,24 @@ export function validateHandBleed(value: HandBleed) {
     value.peak >= value.end
   )
     throw Error("Invalid hand-bleed pigment influence.");
+  if (
+    value.arm !== undefined &&
+    (!Array.isArray(value.arm) ||
+      value.arm.length !== 3 ||
+      !Number.isFinite(value.armFeather) ||
+      value.armFeather! <= 0 ||
+      value.arm.some(
+        (c) =>
+          !c ||
+          !Array.isArray(c.start) ||
+          !Array.isArray(c.end) ||
+          c.start.length !== 3 ||
+          c.end.length !== 3 ||
+          ![...c.start, ...c.end, c.radius].every(Number.isFinite) ||
+          c.radius <= value.armFeather!,
+      ))
+  )
+    throw Error("Invalid hand-and-arm pigment boundary.");
 }
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -54,6 +75,11 @@ export function handBleedAt(effect: HandBleed, frame = effect.sourceFrame) {
 export const handBleedGLSL = `
 uniform sampler2D uBleedLabels;uniform vec3 uBleedCenter;
 uniform float uBleedRadius,uBleedFeather,uBleedStrength;
+uniform vec4 uBleedArm[6];uniform float uBleedArmFeather;
+float bleedArmDistance(vec3 p,vec4 a,vec4 b){
+ vec3 ab=b.xyz-a.xyz;float t=clamp(dot(p-a.xyz,ab)/max(dot(ab,ab),1e-10),0.,1.);
+ return length(p-mix(a.xyz,b.xyz,t))-a.w;
+}
 vec3 strokeBleed(vec3 source,vec3 anchor,vec2 uv,float random){
  if(uBleedStrength<=0.||uBleedRadius<=0.)return source;
  vec2 label=floor(textureLod(uBleedLabels,uv,0.).rg*255.+.5);
@@ -61,6 +87,10 @@ vec3 strokeBleed(vec3 source,vec3 anchor,vec2 uv,float random){
  if(label.x!=2.||label.y!=0.)return source;
  float distanceToHand=length(anchor-uBleedCenter)+(random-.5)*uBleedFeather;
  float weight=(1.-smoothstep(uBleedRadius-uBleedFeather,uBleedRadius+uBleedFeather,distanceToHand))*uBleedStrength;
+ if(uBleedArmFeather>0.){
+  float armDistance=min(bleedArmDistance(anchor,uBleedArm[0],uBleedArm[1]),min(bleedArmDistance(anchor,uBleedArm[2],uBleedArm[3]),bleedArmDistance(anchor,uBleedArm[4],uBleedArm[5])));
+  weight*=1.-smoothstep(-uBleedArmFeather,uBleedArmFeather,armDistance+(random-.5)*uBleedArmFeather);
+ }
  vec3 black=vec3(.006,.006,.007)*max(.25,dot(source,vec3(.2126,.7152,.0722)));
  return mix(source,black,weight);
 }`;

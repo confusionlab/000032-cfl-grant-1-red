@@ -307,6 +307,17 @@ async function testHandBleed(){
   }
   const result=await evaluate(`(()=>{const a=bleedCaptures[0],peak=bleedCaptures[3],end=bleedCaptures[5];let changed=0,restoredMax=0;for(let i=0;i<a.length;i++){if(Math.abs(a[i]-peak[i])>1)changed++;restoredMax=Math.max(restoredMax,Math.abs(a[i]-end[i]));}return {changed,restoredMax};})()`);
   assert.ok(result.changed>1000,'bleed visibly recolors Red');assert.ok(result.restoredMax<=1,'826 restores original pigment');
+  if(await evaluate('!!customPaint.engine.handBleed.arm')){
+    const red=await evaluate(`(()=>{const count=a=>{let n=0;for(let i=0;i<a.length;i+=4)if(a[i]>35&&a[i]>a[i+1]*1.4&&a[i]>a[i+2]*1.2)n++;return n;};return {original:count(bleedCaptures[0]),peak:count(bleedCaptures[3])};})()`);
+    assert.ok(red.peak>red.original*.65,'hand/arm bleed leaves most of the red body red');
+    await evaluate(`(()=>{const e=customPaint.engine;window.originalBleed=e.handBleed;e.handBleed={...e.handBleed,arm:e.handBleed.arm.map(c=>({...c,start:c.start.map(v=>v+100),end:c.end.map(v=>v+100)}))};e.setHandBleedPreviewFrame(797);})()`);await settled();
+    const outside=await evaluate(`(()=>{const e=customPaint.engine,c=document.createElement('canvas');c.width=e.canvas.width;c.height=e.canvas.height;const x=c.getContext('2d');x.drawImage(e.canvas,0,0);const b=x.getImageData(0,0,c.width,c.height).data,a=bleedCaptures[0];let max=0;for(let i=0;i<a.length;i++)max=Math.max(max,Math.abs(a[i]-b[i]));return max;})()`);
+    assert.ok(outside<=1,'stroke anchors outside all arm capsules retain original pigment');
+    assert.deepEqual(await evaluate('bleedPathHash()'),paths,'anatomical bounds never recalculate or alter paths');
+    assert.equal(await evaluate('JSON.stringify([customPaint.engine.geometryStats,customPaint.engine.pathStats])'),stats);
+    await evaluate('customPaint.engine.handBleed=originalBleed;delete window.originalBleed');
+    check('anatomical bounds protect the red body and exclude outside strokes without changing paths',red);
+  }
   await click('#hand-bleed-reset');await settled();assert.equal(await evaluate('customPaint.engine.handBleedPreviewFrame===undefined'),true);
   check('source-frame growth/recovery recolors whole strokes while exact paths and calculation counts remain unchanged',{captures,...result});
   await evaluate('delete window.bleedCaptures;delete window.bleedPathHash');

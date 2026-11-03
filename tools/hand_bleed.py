@@ -14,9 +14,22 @@ def hand_bleed_metadata(scene, camera, source_frame, depsgraph):
     if not hand:
         raise ValueError('Ending hand bleed requires the original Red right-hand bone.')
     center = evaluated_rig.matrix_world @ hand.tail
-    evaluated_body = body.evaluated_get(depsgraph)
-    extent = max((evaluated_body.matrix_world @ Vector(corner) - center).length for corner in evaluated_body.bound_box)
-    feather = max(.04, extent * .12)
+    # Bound pigment to the posed right arm, never the torso/head/other limbs.
+    # These capsules are metadata only; no source geometry or stroke path changes.
+    arm = []
+    for name, width in [('RightHand', .65), ('RightForeArm', .22), ('RightArm', .24)]:
+        bone = evaluated_rig.pose.bones.get('mixamorig:' + name)
+        if not bone:
+            raise ValueError('Ending hand bleed requires the original Red right-arm bones.')
+        start, end = evaluated_rig.matrix_world @ bone.head, evaluated_rig.matrix_world @ bone.tail
+        length = (end - start).length
+        if name == 'RightArm':
+            start = start.lerp(end, .15)  # Finish on the arm side of the shoulder.
+        if name == 'RightHand':
+            end += (end - start) * .35  # Include the fingertips.
+        arm.append({'start':list(start), 'end':list(end), 'radius':max(.025, length * width)})
+    feather = min(c['radius'] for c in arm) * .3
+    extent = max((Vector(point) - center).length + c['radius'] for c in arm for point in (c['start'], c['end']))
     return {'schema':'custom-paint-hand-bleed/1', 'sourceFrame':source_frame,
             'center':list(center), 'maxRadius':extent + feather * 2, 'feather':feather,
-            'start':685, 'peak':797, 'end':826}
+            'start':685, 'peak':797, 'end':826, 'arm':arm, 'armFeather':feather}

@@ -326,9 +326,12 @@ the two heroes retain separate contour boundaries and their source colors.
 
 The Together camera in SH030_Exit / SH030_Ending has a pigment-only black bleed
 attached to Red's original right-hand bone. Timing uses Blender **source** frames:
-it begins at 685, grows across Red until 797, then retracts over 797–826 and is
+it begins at 685, grows along Red's right hand and arm until 797, then retracts over 797–826 and is
 fully gone at 826. The evaluated hand position follows the animated rig on every
-exported frame. No sphere is added to geometry, lighting, labels, visibility or
+exported frame. Fresh imports also carry three feathered anatomical capsules
+following the hand, forearm and upper arm. They stop pigment at the shoulder and
+keep the torso, head, other arm and legs red. Legacy snapshots without arm bounds
+retain their original influence until refreshed. No sphere is added to geometry, lighting, labels, visibility or
 path generation. Each stroke samples one feathered, slightly varied influence
 at its source anchor, so the entire stroke changes pigment instead of being
 cut by a circular pixel mask. Black, crowd and background partitions are excluded.

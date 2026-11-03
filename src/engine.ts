@@ -527,7 +527,7 @@ class StrokeLayer {
 export class PaintEngine {
   handBleed:HandBleed|undefined;
   handBleedPreviewFrame:number|undefined;
-  readonly handBleedUniforms={uBleedLabels:uniform(null),uBleedCenter:uniform(new T.Vector3()),uBleedRadius:uniform(0),uBleedFeather:uniform(1),uBleedStrength:uniform(0)};
+  readonly handBleedUniforms={uBleedLabels:uniform(null),uBleedCenter:uniform(new T.Vector3()),uBleedRadius:uniform(0),uBleedFeather:uniform(1),uBleedStrength:uniform(0),uBleedArm:uniform(Array.from({length:6},()=>new T.Vector4())),uBleedArmFeather:uniform(0)};
   setHandBleedPreviewFrame(frame?:number){
     if(frame!==undefined&&!Number.isFinite(frame))throw Error('Invalid hand-bleed preview frame.');
     this.handBleedPreviewFrame=frame;this.requestRender();
@@ -539,6 +539,13 @@ export class PaintEngine {
     const phase=handBleedAt(effect,this.handBleedPreviewFrame??effect.sourceFrame);
     (u.uBleedCenter.value as T.Vector3).fromArray(effect.center).applyMatrix4(this.camera.matrixWorldInverse);
     u.uBleedRadius.value=phase.radius;u.uBleedFeather.value=phase.feather;u.uBleedStrength.value=phase.strength;
+    u.uBleedArmFeather.value=effect.arm?effect.armFeather!:0;
+    effect.arm?.forEach((capsule,i)=>{
+      for(const [j,point] of [capsule.start,capsule.end].entries()){
+        const p=new T.Vector3().fromArray(point).applyMatrix4(this.camera.matrixWorldInverse);
+        (u.uBleedArm.value as T.Vector4[])[i*2+j].set(p.x,p.y,p.z,capsule.radius);
+      }
+    });
   }
   readonly geometryStats={preparedFrames:0,contourBuilds:0,seedBuilds:0,seedUploads:0};
   readonly pathStats={calculations:0,restores:0};

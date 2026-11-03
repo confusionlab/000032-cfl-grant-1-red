@@ -42,6 +42,24 @@ test("invalid pigment spheres cannot reach GPU uniforms", () => {
   ])
     assert.throws(() => validateHandBleed({ ...effect, ...patch }));
 });
+test("anatomical pigment bounds validate and retain the same reversal timing", () => {
+  const arm = Array.from({ length: 3 }, () => ({
+    start: [0, 0, 0],
+    end: [1, 0, 0],
+    radius: 0.1,
+  }));
+  const bounded = { ...effect, arm, armFeather: 0.02 };
+  validateHandBleed(bounded);
+  assert.deepEqual(handBleedAt(bounded, 797), handBleedAt(effect, 797));
+  assert.equal(handBleedAt(bounded, 826).strength, 0);
+  for (const patch of [
+    { arm: [] },
+    { armFeather: 0 },
+    { armFeather: 0.2 },
+    { arm: [...arm.slice(0, 2), { ...arm[2], end: [NaN, 0, 0] }] },
+  ])
+    assert.throws(() => validateHandBleed({ ...bounded, ...patch }));
+});
 test("pigment timing and sphere changes retain the exact geometry cache identity", async () => {
   const frame = {
     frame: 100,
@@ -60,7 +78,19 @@ test("pigment timing and sphere changes retain the exact geometry cache identity
     assert.equal(
       await geometryIdentity({
         ...input,
-        frame: { ...frame, handBleed: { ...effect, sourceFrame } },
+        frame: {
+          ...frame,
+          handBleed: {
+            ...effect,
+            sourceFrame,
+            arm: Array.from({ length: 3 }, () => ({
+              start: [0, 0, 0],
+              end: [1, 0, 0],
+              radius: 0.1,
+            })),
+            armFeather: 0.02,
+          },
+        },
       }),
       base,
     );
