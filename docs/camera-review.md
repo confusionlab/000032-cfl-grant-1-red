@@ -314,6 +314,14 @@ cached camera images remain visible until the live frame finishes refining.
 Grid and timeline use the same edit-frame seed when Random Seed Per Frame is on.
 No lower-resolution path calculations or reduced-density strokes are used.
 
+The **Main · Red + Black** paint layer includes both named hero rigs; **Crowd**
+contains only the procedural/authored crowd. Old camera inputs are upgraded in
+memory by their scoped object names, so this works after a page refresh without
+re-exporting Blender. Future exports assign Black to Main directly. Geometry and
+lighting files, camera identities and saved paint presets remain unchanged.
+Role changes invalidate derived caches and old depth groups are recalculated;
+the two heroes retain separate contour boundaries and their source colors.
+
 ## Hardware end-to-end check
 
 The main Studio opens only Simple Blender's full `00_EDIT`. Demo libraries,

@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 const url = process.argv[2] ?? "http://127.0.0.1:5173";
 const scrubOnly=process.argv.includes('--scrub-only');
 const previewOnly=process.argv.includes('--preview-only');
+const mainLayerOnly=process.argv.includes('--main-layer-only');
 const persistenceInfo = await (
   await fetch(new URL("/api/project-state", url))
 ).json();
@@ -252,6 +253,41 @@ async function testAccuratePreview(){
   await settled();
   await setInput('#camera-columns','3','change');
 }
+async function testMainCharacters(){
+  const settled=()=>until(()=>evaluate('customPaint.engine.previewSettled'),'main character paint',180000);
+  assert.match(await evaluate('document.querySelector("[data-select-layer=Red]").textContent'),/Red \+ Black/);
+  const point=await evaluate(`customPaint.animation.selected.frames.findIndex(f=>f.cameraName==='SH030_Exit.Camera.Black')`);
+  assert.ok(point>=0);
+  await setInput('#parameter-mark',String(point),'change');await waitIndex(point);await settled();
+  const source=await evaluate(`({parts:customPaint.animation.selected.frames[customPaint.animation.index].parts,roles:[...customPaint.engine.roleMap.values()],partitions:[...customPaint.engine.roleMap.keys()].map(m=>m.userData.paintPartition),strokes:customPaint.engine.layers.map(l=>({name:l.description.name,count:l.mesh.geometry.instanceCount}))})`);
+  assert.ok(source.parts.some(p=>/Black\.Control\.Black/.test(p.name)&&p.role===2));
+  assert.ok(!source.parts.some(p=>p.role===3),'The Black close-up contains no crowd');
+  assert.deepEqual(source.roles,source.parts.map(p=>p.role));
+  assert.equal(source.partitions[source.parts.findIndex(p=>p.role===2)],1);
+  assert.ok(source.strokes.find(l=>l.name==='Red').count>0);
+  assert.equal(source.strokes.find(l=>l.name==='Black').count,0);
+  await evaluate(`window.mainLayerHash=async()=>{const e=customPaint.engine,c=document.createElement('canvas');c.width=e.canvas.width;c.height=e.canvas.height;const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(e.canvas,0,0);const a=ctx.getImageData(0,0,c.width,c.height).data;return [...new Uint8Array(await crypto.subtle.digest('SHA-256',a))].map(x=>x.toString(16).padStart(2,'0')).join('');};`);
+  const before=await evaluate('mainLayerHash()');
+  await click('[data-visible="Black"]');await settled();
+  assert.equal(await evaluate('mainLayerHash()'),before,'Hiding Crowd must not remove or change Black hero paint');
+  await evaluate('customPaint.set("Red","Min Stroke Width",.2);customPaint.set("Red","Max Stroke Width",1)');
+  await until(()=>evaluate('customPaint.engine.settings.get("Red")["Max Stroke Width"]===1'),'Main controls applied');await settled();
+  const edited=await evaluate('mainLayerHash()');assert.notEqual(edited,before,'Main controls must change Black hero paint');
+  await click('[data-visible="Red"]');await settled();
+  assert.notEqual(await evaluate('mainLayerHash()'),edited,'Main visibility must control Black hero paint');
+  check('Black hero paint belongs to Main, responds to Main controls and ignores Crowd visibility',source);
+  await click('[data-visible="Red"]');await click('[data-visible="Black"]');await settled();
+  const together=await evaluate(`customPaint.animation.selected.frames.findIndex(f=>f.cameraName==='SH030_Exit.Together')`);
+  await setInput('#parameter-mark',String(together),'change');await waitIndex(together);await settled();
+  const group=await evaluate(`customPaint.animation.selected.frames[customPaint.animation.index].parts.map((p,i)=>({...p,renderRole:[...customPaint.engine.roleMap.values()][i],partition:[...customPaint.engine.roleMap.keys()][i].userData.paintPartition}))`);
+  assert.ok(group.some(p=>/Red\.Control\.Red/.test(p.name)&&p.renderRole===2&&p.partition===0));
+  assert.ok(group.some(p=>/Black\.Control\.Black/.test(p.name)&&p.renderRole===2&&p.partition===1));
+  assert.ok(group.some(p=>/Crowd/i.test(p.name)&&p.renderRole===3));
+  await screenshot('red-and-black-main-layer');
+  check('both heroes share Main while authored crowd and hero contour boundaries remain separate',group.map(p=>({name:p.name,role:p.renderRole,partition:p.partition})));
+  await evaluate('delete window.mainLayerHash');
+  await setInput('#parameter-mark','0','change');await waitIndex(0);
+}
 try {
   const port = await until(async () => {
     try {
@@ -320,9 +356,10 @@ try {
   assert.equal(await evaluate('customPaint.engine.canvas.width'), 4096);
   assert.equal(await evaluate('document.querySelectorAll(".brand,.crumb,[data-view=compare],#reference,#input-mode,#animation-library,#demo-scene,#load-animation,#import,#motion-test").length'), 0);
   check('simplified Studio opens only the full Simple Blender edit at 4K');
-  if(!previewOnly)await testTimelineScrub();
-  if(!scrubOnly)await testAccuratePreview();
-  if(!scrubOnly&&!previewOnly){
+  if(mainLayerOnly)await testMainCharacters();
+  if(!previewOnly&&!mainLayerOnly)await testTimelineScrub();
+  if(!scrubOnly&&!mainLayerOnly)await testAccuratePreview();
+  if(!scrubOnly&&!previewOnly&&!mainLayerOnly){
   assert.equal(await evaluate('document.querySelector(\'[data-key="Distance Stroke Scale"]\').value'), '0');
   const distanceBase=await evaluate('customPaint.engine.exportDiagnostics(true)._strokeSummary.filter(s=>s.pass===0)');
   await setInput('[data-key="Distance Stroke Scale"]','1');

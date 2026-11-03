@@ -1,4 +1,5 @@
 import {STUDIO_RENDER_SAMPLES} from './render-policy';
+import {mainCharacterFrame} from './paint-roles';
 import './style.css';
 import * as T from 'three';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
@@ -126,7 +127,7 @@ async function start() {
   try {
     const responses = await Promise.all([fetch('/shot/shot.json'), fetch('/camera-review/review.json')]);
     if (responses.some(r => !r.ok)) throw new Error('Export camera-review inputs first.');
-    base = await responses[0].json(); shots = (await responses[1].json()).shots;
+    base = await responses[0].json(); shots = (await responses[1].json()).shots.map(mainCharacterFrame);
     if (!shots.length) throw new Error('No camera segments exported.');
     const stored = localStorage.getItem(storageKey); if (stored) applyBank(parseMarkPresets(JSON.parse(stored)));
     base.resolution = shots[0].resolution; base.camera = { ...base.camera, ...shots[0].camera };

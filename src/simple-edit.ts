@@ -1,6 +1,7 @@
 import {parseSequenceManifest, type Sequence, type SequenceFrame, type SequenceManifest} from './sequences.ts';
 import {validateConfiguration,type ParameterMark} from './camera-marks.ts';
 import type {Settings} from './model.ts';
+import {mainCharacterFrame} from './paint-roles.ts';
 
 export interface EditClip {
   name:string; scene:string; start:number; endExclusive:number; frameStart:number;
@@ -26,6 +27,7 @@ export function editFrame(clip:EditClip, sourceFrame:number) {
 export function buildEditPreview(review:ReviewManifest, profile:Sequence):EditPreview {
   if(review.schema!=='custom-paint-camera-review/1'||!review.editInfo||!review.shots.length)
     throw new Error('Re-export Simple Blender with edit timing before opening the editor.');
+  review={...review,shots:review.shots.map(mainCharacterFrame)};
   const clips=review.edit.filter(c=>!c.mute).sort((a,b)=>a.start-b.start);
   for(const s of review.shots){
     if(s.parameterMark)validateConfiguration(s.parameterMark);

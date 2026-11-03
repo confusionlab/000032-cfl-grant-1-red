@@ -203,7 +203,8 @@ for scene, marks in plans:
             projected = screen[ix]
             visible = (projected.min(axis=1) < 1.2).all(axis=1) & (projected.max(axis=1) > -1.2).all(axis=1) & (clip[ix, 3].max(axis=1) > 0)
             name = original.name.lower()
-            role = 1 if 'ground' in name else 2 if '.red.' in name else 3
+            black_main = '.black.control.black.' in ('.' + name + '.') and 'crowd' not in name
+            role = 1 if 'ground' in name else 2 if '.red.' in name or black_main else 3
             if role in (2, 3) and 'body' in name and visible.any():
                 hero_heights.append({'name': original.name, 'height': float(np.ptp(screen[:, 1]) / 2)})
             triangles = np.concatenate([pos[ix[visible]].reshape(-1, 3), normals[loops[visible]].reshape(-1, 3)], axis=1).astype(np.float32)

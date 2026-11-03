@@ -38,6 +38,7 @@ import type {PreparedGeometry} from './geometry-data';
 import {encodeGeometry} from './geometry-data';
 import {appearanceOnly,decodeStrokePaths} from './stroke-path-cache';
 import {STUDIO_RENDER_SAMPLES} from './render-policy';
+import {isBlackMainCharacter} from './paint-roles';
 
 type Uniforms = Record<string, T.IUniform>;
 const uniform = (value: unknown) => ({ value });
@@ -962,7 +963,7 @@ export class PaintEngine {
       const mat=new T.MeshBasicMaterial({color:0xffffff,side:T.DoubleSide}),mesh=new T.Mesh(geometry,mat);mesh.frustumCulled=false;
       // A shared Main layer can contain touching independent models. Retain
       // their visible boundary for contour guidance while keeping one paint ID.
-      mesh.userData.paintPartition=part.role===2&&part.material?.toLowerCase().includes('black')?1:0;
+      mesh.userData.paintPartition=part.role===2&&(part.material?.toLowerCase().includes('black')||isBlackMainCharacter(part.name))?1:0;
       this.sequenceGroup.add(mesh);this.roleMap.set(mesh,part.role);this.originalMaterials.set(mesh,mat);
     }
     // Sequence positions and camera use Blender's native Z-up world together.

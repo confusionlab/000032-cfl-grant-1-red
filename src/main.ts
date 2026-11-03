@@ -246,7 +246,7 @@ function drawLayers() {
   $("#layers").innerHTML = shot.layers
     .map(
       (l) =>
-        `<div class="layer ${l.name === activeLayer ? "active" : ""}" data-layer="${escape(l.name)}"><button class="layer-select" data-select-layer="${escape(l.name)}" aria-label="Select ${escape(l.name)} layer" aria-pressed="false"><span class="swatch" style="background:${colors[l.name] ?? "#657c91"}"></span>${escape(sequenceId?({Background:'Backdrop',Red:sequenceId==='hug'?'Main · Red + Black':'Main · Red',Black:'Crowd',Shadow:'Crowd shadows'}[l.name]??l.name):l.name)}<span class="small">${l.name === "Background" ? "environment" : l.name === "Shadow" ? "mesh shadow" : "character"}</span></button><input type="checkbox" data-visible="${escape(l.name)}" aria-label="Paint ${escape(l.name)}" ${engine?.hiddenLayers.has(l.name) ? "" : "checked"}></div>`,
+        `<div class="layer ${l.name === activeLayer ? "active" : ""}" data-layer="${escape(l.name)}"><button class="layer-select" data-select-layer="${escape(l.name)}" aria-label="Select ${escape(l.name)} layer" aria-pressed="false"><span class="swatch" style="background:${colors[l.name] ?? "#657c91"}"></span>${escape(sequenceId?({Background:'Backdrop',Red:'Main · Red + Black',Black:'Crowd',Shadow:'Crowd shadows'}[l.name]??l.name):l.name)}<span class="small">${l.name === "Background" ? "environment" : l.name === "Shadow" ? "mesh shadow" : "character"}</span></button><input type="checkbox" data-visible="${escape(l.name)}" aria-label="Paint ${escape(l.name)}" ${engine?.hiddenLayers.has(l.name) ? "" : "checked"}></div>`,
     )
     .join("");
   for (const el of document.querySelectorAll<HTMLElement>("[data-select-layer]"))
