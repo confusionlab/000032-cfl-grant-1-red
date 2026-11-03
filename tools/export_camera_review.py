@@ -33,6 +33,7 @@ def source_digest():
 bpy.ops.wm.open_mainfile(filepath=str(Path(a.source).resolve()), load_ui=False, use_scripts=False)
 sys.path.insert(0, str(Path(__file__).parent))
 from render_context import use_render_branches
+from paint_import import exclude_floor_objects
 from camera_marks import discover_scene_marks, match_configuration_preset
 use_render_branches(bpy)
 
@@ -121,11 +122,15 @@ for obj in bpy.data.objects:
                     group.links.new(source, realize.inputs['Geometry'])
                     group.links.new(realize.outputs['Geometry'], socket)
 
+excluded_floors = exclude_floor_objects(bpy)
+print('PAINT_IMPORT_FLOORS_EXCLUDED', json.dumps(excluded_floors), flush=True)
+
 def flat(matrix):
     return [float(v) for row in matrix.transposed() for v in row]
 
 manifest = {'schema': 'custom-paint-camera-review/1', 'source': str(Path(a.source).resolve()),
             'sourceSha256': source_digest(),
+            'importPolicy': {'floor': 'excluded/1', 'excludedObjects': excluded_floors},
             'paintSource': 'Evaluated original meshes and unpainted lighting; Three.js paints every output pixel.',
             'shots': [], 'edit': []}
 edit = bpy.data.scenes.get('00_EDIT')

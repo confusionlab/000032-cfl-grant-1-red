@@ -4,6 +4,16 @@ import { existsSync, readFileSync, statSync, openSync, readSync, closeSync } fro
 import { parseMarkPresets, parametersAtFrame } from '../src/camera-marks.ts';
 
 const root = new URL('../public/camera-review/', import.meta.url), manifest = new URL('review.json', root);
+test('floor-free imports omit floor geometry while retaining camera and character inputs', {skip: !existsSync(manifest)}, t => {
+  const data=JSON.parse(readFileSync(manifest,'utf8'));
+  if(data.importPolicy?.floor!=='excluded/1'){t.skip('Existing private inputs predate floor-free import; refresh to verify integration.');return;}
+  assert.ok(Array.isArray(data.importPolicy.excludedObjects));
+  for(const shot of data.shots){
+    assert.ok(!shot.parts.some(p=>/(?:^|[.:/\\\s_-])(?:ground|floor)(?:[._-]\d+)?$/i.test(p.name??'')));
+    assert.ok(shot.parts.some(p=>p.role===2||p.role===3));
+    assert.ok(shot.parameterMark.cameraId);
+  }
+});
 test('private camera export links contiguous source marks to matching evaluated inputs', {skip: !existsSync(manifest)}, () => {
   const data = JSON.parse(readFileSync(manifest, 'utf8'));
   const scenes = new Map(), ids = new Set();

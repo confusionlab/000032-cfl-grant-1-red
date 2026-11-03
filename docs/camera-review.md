@@ -324,6 +324,12 @@ the two heroes retain separate contour boundaries and their source colors.
 
 ## Export one camera point as an animated clip
 
+Blender imports exclude the named Ground/Floor meshes in the isolated exporter,
+before both raw lighting renders and geometry extraction. They never enter the
+paint inputs or clip exports. The original blend and its floor remain intact;
+floor datablocks stay available to procedural crowd dependencies in the export
+copy. Use **Refresh from Blender** to update previously cached inputs.
+
 Select a camera point in the grid or timeline, then click **Export camera clip**.
 Studio exports every frame from that point's first through last edit frame,
 inclusive, at the original 00_EDIT FPS. The result is a painted MP4, 4096 px wide,
