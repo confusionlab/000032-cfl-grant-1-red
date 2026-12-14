@@ -56,3 +56,15 @@ those before regenerating assets on a different computer.
 
 The original S013/S015 acceptance and the original-demo S030 comparisons remain
 separate. Backing up a visual checkpoint does not mark its fidelity as accepted.
+
+## Testing a streamed cache
+
+When the complete private cache cannot fit on disk, the same integration assertions can read asset bytes from an archive-backed server:
+
+```sh
+CUSTOM_PAINT_ANIMATION_ASSETS=http://127.0.0.1:5179/animation/ pnpm test
+```
+
+The local `public/animation/original.json` is still required. The server must return the actual original source binaries and EXRs at their manifest paths. HTTP failures fail the test; geometry is checked for finite positions/normals and lighting dimensions are checked. With the full local restore, omit the environment variable. This option does not skip the complete-cache integration test.
+
+New render-source exports preserve Blender's float camera inverse. To upgrade older camera metadata without touching an artist scene, run `tools/complete_camera_matrices.py` inside Blender with separate `--manifest` and `--output` paths, retain the input manifest, then use the generated manifest with the same original cache files. The tool refuses to overwrite its input.

@@ -86,6 +86,14 @@ def capture(scene,dg=None):
     chunks=[];triangles=[];parts=[];offset=0;ranges={}
     topology=[np.array([0x43504d31,2],np.uint32).tobytes()]
     camera=np.array(scene.camera.evaluated_get(dg).matrix_world.inverted())
+    # Preserve Blender's float inverse rather than recomputing it through a
+    # double-precision JS inverse. Tiny rotation differences affect close paint
+    # planes after cancellation of this scene's large world translations.
+    frame['camera']={
+        'matrixWorld':np.array(scene.camera.evaluated_get(dg).matrix_world).T.reshape(-1).tolist(),
+        'matrixWorldInverse':camera.T.reshape(-1).tolist(),
+        'projection':np.array(scene.camera.calc_matrix_camera(dg,x=scene.render.resolution_x,y=scene.render.resolution_y)).T.reshape(-1).tolist(),
+    }
     for layer,source,topo,bounds in entries:
         obj=source.evaluated_get(dg);mesh=obj.data;mesh.calc_loop_triangles()
         matrix=np.array(obj.matrix_world,np.float32)

@@ -1,0 +1,48 @@
+.preview-viewport {
+  overscroll-behavior: contain;
+  touch-action: none;
+  cursor: grab;
+}
+.preview-viewport.preview-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+.preview-image {
+  transform-origin: center;
+  will-change: transform;
+}
+.preview-navigation {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #414747;
+  border-radius: 6px;
+  background: #191d1eee;
+  color: #e5e2dc;
+  cursor: default;
+  box-shadow: 0 2px 12px #0003;
+}
+.preview-navigation output {
+  min-width: 48px;
+  text-align: center;
+  padding: 0 5px;
+  font:
+    11px ui-monospace,
+    monospace;
+}
+.preview-navigation button {
+  padding: 5px 8px;
+  font-size: 11px;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.preview-navigation button:hover {
+  background: #353b3c;
+}

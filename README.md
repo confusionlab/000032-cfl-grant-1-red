@@ -5,6 +5,21 @@ https://github.com/confusionlab/000032-cfl-grant-1-red
 
 Local checkout: `C:\Users\Kiha Ahn\Code\000032-cfl-grant-1-red`.
 
+## Simple Blender → three.js
+
+The separate authoring project is in the private Drive project's
+`Main/Simple Blender` folder. Open `Open Simple Blender.command`, then use
+**N sidebar → Simple Blender → Push to three.js**. The live shot/master-edit
+renderer is at http://127.0.0.1:5173/bridge.html. Push snapshots include unsaved
+edits without saving over the authoring file; paint settings stay in the browser.
+See [the authoring and bridge workflow](docs/simple-blender.md) for shared assets,
+cut/audio playback, PNG/MP4 output, supported inputs and verification.
+
+**Default paint base: Original demo (Dance/Kiss).** The main studio opens Dance;
+the live bridge offers Dance and Kiss treatments using the same original paint
+renderer. S013 remains available in the bridge's Paint style selector and at
+`/?checkpoint=s013`. Each bridge treatment keeps its own saved settings.
+
 ## Run locally
 
 Run `./Start-CustomPaint.ps1`, or `pnpm dev --port 5173 --strictPort` from this

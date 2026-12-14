@@ -1,6 +1,7 @@
 import * as T from "three";
-import { common, fullscreenVertex } from "./shaders";
+import { common, fullscreenVertex } from "./shaders.ts";
 import type { ContourSample } from "./nativeContours";
+import { contourSegmentTree } from './contourSegments.ts';
 const header =
   common +
   `in vec2 vUv;uniform sampler2D uInput,uLabels,uNormals,uActors;uniform vec2 uPixel;uniform float uAspect,uJump,uActorOnly,uRoleFilter;out vec4 color;
@@ -63,7 +64,15 @@ const makeTarget = (nearest = false) =>
 /** Native overscan and sample spacing, shared signed actor distance, twice
  * smoothed unoriented contours, then bilinear interpolation of tangent vectors. */
 export class FlowGuide {
+  readonly segmentUniforms = {
+    uContourBounds: { value: null as T.DataTexture | null },
+    uContourNodes: { value: null as T.DataTexture | null },
+    uContourEdges: { value: null as T.DataTexture | null },
+    uContourTangents: { value: null as T.DataTexture | null },
+    uContourCount: { value: 0 },
+  };
   private meshNearest: T.Texture | null = null;
+  private emptyNearest = (() => { const texture = new T.DataTexture(new Float32Array(4), 1, 1, T.RGBAFormat, T.FloatType); texture.needsUpdate = true; return texture; })();
   nearest = [makeTarget(true), makeTarget(true)];
   actors = [makeTarget(true), makeTarget(true)];
   fields = [makeTarget(), makeTarget()];
@@ -161,6 +170,23 @@ export class FlowGuide {
       key = `mesh/${width}/${height}/${revision}`;
     if (key === this.key) return;
     this.key = key;
+    const tree = contourSegmentTree(samples);
+    for (const [key, data] of [
+      ['uContourBounds', tree.bounds], ['uContourNodes', tree.nodes],
+      ['uContourEdges', tree.edges], ['uContourTangents', tree.tangents],
+    ] as const) {
+      const width = Math.min(1024, Math.max(1, data.length / 4)), height = Math.max(1, Math.ceil(data.length / 4 / width));
+      const padded = new Float32Array(width * height * 4); padded.set(data);
+      const texture = new T.DataTexture(padded, width, height, T.RGBAFormat, T.FloatType);
+      texture.minFilter = texture.magFilter = T.NearestFilter; texture.needsUpdate = true;
+      this.segmentUniforms[key].value?.dispose(); this.segmentUniforms[key].value = texture;
+    }
+    this.segmentUniforms.uContourCount.value = tree.count;
+    if(tree.count>0 || samples.length===0){
+      this.size.set(1,1);this.meshNearest=this.emptyNearest;
+      for(const target of [...this.nearest,...this.fields,this.target])target.setSize(1,1);
+      return;
+    }
     this.size.set(width, height);
     for (const target of [...this.nearest, ...this.fields, this.target])
       target.setSize(width, height);
@@ -215,6 +241,7 @@ export class FlowGuide {
     pass: (m: T.RawShaderMaterial, t: T.WebGLRenderTarget) => void,
     roleFilter = 0,
   ) {
+    this.segmentUniforms.uContourCount.value = 0;
     const width = Math.min(
         roleFilter ? 2048 : 192,
         Math.max(64, Math.round(resolution)),
@@ -266,6 +293,8 @@ export class FlowGuide {
     pass(this.materials[6], this.surface);
   }
   dispose() {
+    this.emptyNearest.dispose();
+    for(const key of ['uContourBounds','uContourNodes','uContourEdges','uContourTangents'] as const)this.segmentUniforms[key].value?.dispose();
     [
       ...this.nearest,
       ...this.actors,

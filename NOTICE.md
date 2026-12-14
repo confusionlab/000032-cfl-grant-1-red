@@ -31,3 +31,12 @@ and D65 color matching data from Spectral.js, copyright (c) 2025 Ronald van
 Wijnen, MIT licensed: https://github.com/rvanwijnen/spectral.js.
 The full MIT notice is retained in src/oilLab/LICENSE.spectral.txt. Our twelve
 band compression is an approximation. No Mixbox code or data is included.
+
+The original-demo contour queries, transparency sampling, cubic Smooth Maximum,
+film accumulation and high-IOR transport work were checked against the original
+Blender node graph and Blender 5.2 source. Relevant Blender Authors GPL-2.0-or-later
+sources include `node_geo_sample_nearest.cc`, `node_shader_math.cc`,
+`eevee_sampling.cc`, `eevee_film_shared.hh`, `eevee_film.bsl.hh`,
+`eevee_transparency.bsl.hh` and `eevee_gbuffer_types.bsl.hh` on the
+[blender-v5.2-release branch](https://github.com/blender/blender/tree/blender-v5.2-release).
+The Three.js transport model retains documented approximations to EEVEE.

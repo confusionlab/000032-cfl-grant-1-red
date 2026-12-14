@@ -20,7 +20,7 @@ export interface SequenceFrame {
     offset: number;
     vertices: number;
   }[];
-  camera: { matrixWorld: number[]; projection: number[] };
+  camera: { matrixWorld: number[]; matrixWorldInverse?: number[]; projection: number[] };
   sourceDepthRanges?: Record<string, [number, number]>;
   colorOccluders?: {
     name: string;
@@ -107,7 +107,7 @@ export function parseSequenceManifest(value: unknown): SequenceManifest {
       if (f.sourceTopology) assetPath(f.sourceTopology);
       if (
         !f.camera ||
-        [f.camera.matrixWorld, f.camera.projection].some(
+        [f.camera.matrixWorld, f.camera.projection, ...(f.camera.matrixWorldInverse !== undefined ? [f.camera.matrixWorldInverse] : [])].some(
           (a) =>
             !Array.isArray(a) || a.length !== 16 || a.some((n) => !finite(n)),
         )

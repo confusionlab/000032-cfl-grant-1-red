@@ -1,5 +1,25 @@
 # Original Dance and Kiss appearance
 
+Dance/Kiss is now the default application render base, following the artist's
+selection. Opening `/` enters the Dance renderer; `?scene=hug` selects Kiss.
+The S013 studio remains available at `/?checkpoint=s013`.
+
+The Simple Blender bridge also defaults to **Original demo · Dance**. Its
+Paint style selector offers **Original demo · Kiss** and **S013 · Original oil**,
+with independent browser settings banks. Exported presets record their style.
+The shared defaults in `src/originalDemoProfiles.json` retain the authored
+Dance/Kiss paint layers and post settings from the original animation manifest;
+the baseline profile does not require downloading the private animation cache.
+
+Live bridge meshes use the same original stroke, canvas, pigment and film
+renderer. The browser evaluates skinning/morphs, derives source triangles and
+silhouette topology, and accounts for glTF's Y-up axes. Red and Black are one
+Main paint source; the crowd remains Environment. The bridge renders its own
+Three.js source lighting, whereas the historical demo reads exported unpainted
+Blender lighting. glTF triangles also lack the source file's original polygon
+ordering, authored seams and crease flags. Selecting the same renderer therefore
+does not certify pixel equality between these input paths.
+
 S020 preserves the accepted White World/S013 appearance and S015 video. The oil-physics research remains archived. Dance and Kiss use a separate original-demo/1 renderer and independent settings banks. This browser work does not replace the installed Blender add-on or save the artist's blend file.
 
 Open http://127.0.0.1:5173/?checkpoint=original-demo in Chrome, or choose **Blender animation** in Studio. Select **Dance** or **Kiss**. The frame field uses the original Blender frame numbers. Previous/next, timeline seeking and Play load the evaluated source animation. **Load animation** accepts a folder containing animation.json or original.json and its assets. Imports without original-demo profiles use the established Studio renderer.
@@ -29,15 +49,21 @@ The Kiss couple is one Main paint source. Its animated Sphere changes color ligh
 
 ## Validation and limits
 
+The implemented formulas and remaining mathematical gaps are mapped in [blender-parity-math.md](blender-parity-math.md).
+
 Independent Blender node fixtures verify sample IDs, camera-weighted density, corner selection, integer random hashes, ribbon reversal and width variation. Validation now compares against an actual RENDER dependency graph rather than a viewport graph with render branches forced on. At Dance 25, browser source scattering covers all 2,226 native Main stroke IDs and all 5,703 native Environment stroke IDs, with three additional Environment candidates before downstream thinning. Earlier viewport-based Environment measurements are superseded. These are component measurements, not a claim of image equality.
 
 Tests cover animation assets, EXR dimensions, camera matrices, separate animated sphere transforms, bounded caching, stale-seek cancellation, import validation and visibility of overlapping sources. Chrome renders and native-resolution comparison crops are retained in numbered snapshots. Build and test success alone do not certify visual parity.
 
-The browser contour field uses a finite nearest-sample texture. Native queries refine neighboring cached candidates at the actual query position, preserving the selected point's tangent instead of blending unrelated tangents across a Voronoi boundary. Wrapping uses that same nearest point. At Dance 25, all 7,929 native stroke IDs survive downstream thinning; median centerline errors are 0.615 pixels for Main and 0.695 pixels for Environment. The worst Main path error fell from 16.25 to 9.13 pixels. This improves path fidelity but does not establish image equality.
+The browser extracts contours from the unpainted mesh topology. Main uses the native camera bounds; Environment retains 10% overscan. Nearest-edge queries traverse a segment BVH and average the selected edge's endpoint tangent attributes, following Blender's Sample Nearest (EDGE) and Geometry Proximity (EDGES) contracts. Near-first traversal establishes its own search bound, so the raster pass is skipped when segments are available. Contour extraction, float rounding and resulting stroke paths can still differ from native Blender.
 
-Native mode preserves the original world-coordinate precision and world-space hashed transparency. Native mesh inspection confirms that every generated Environment stroke has Back Plane=0; the Back Plane=1 canvas is separate geometry. All generated strokes therefore use the IOR=1000 material branch. Applying the canvas's IOR=2 to floor strokes was incorrect. Pigment now uses the stable high-IOR source-anchor limit for all strokes, sampling the unpainted transmission-lighting input. The former partial simulation of normal/ray quantization, without EEVEE's complete screen tracing, let small silhouette misses color whole ribbons white. The anchor limit removes the broad white shoulder patch in Kiss and reduces the measured full-frame error, while preserving Sphere-driven pigment changes. This is a deliberate approximation to IOR=1000, rather than a complete EEVEE refraction port.
+Native mode retains the exported camera matrix without a decompose/recompose round trip. New `export_render_sources.py` exports also include Blender's float `matrixWorldInverse`; the renderer preserves it instead of recomputing a double-precision inverse. `complete_camera_matrices.py` can produce a separate upgraded manifest from an existing cache, without opening or saving an artist scene.
 
-Contour, pigment, transparency, filtering and overlap differences can still remain. Keep comparisons available for artistic review; snapshots are not automatically marked as accepted. The `diagnostic=visibility` and `diagnostic=pigment` query parameters isolate stroke overlap and pigment transport for engineering comparisons; they are not final-look presets.
+The original material's brush/canvas Smooth Maximum uses Blender's cubic formula. Transparency uses the base-7 Halton dimension from EEVEE rather than a golden-ratio offset. Original-demo film accumulation follows EEVEE's Gaussian weights, luminance-weighted spatial and history blending, independent float film weights, and rounded half-float combined colors. The existing S013/non-original accumulation path remains separate.
+
+Native mesh inspection confirms that generated Environment and Main strokes have Back Plane=0 and authored IOR=1000. Pigment now traces finite high-IOR refraction against the unpainted source triangles, including the animated color-only Sphere when enabled. The nominal lower 10-bit IOR quantization value is 510. Hit positions sample the original unpainted transmission-lighting inputs; misses retain the source-anchor fallback. This is a portable geometry-based transport model, not a complete port of EEVEE's stochastic G-buffer quantization, half-resolution screen tracing, light probes or temporal denoising. It does not export Blender's painted geometry or sample its final render.
+
+The 2026-10-20 Mac comparison tested all eight available reference cases at 2770 × 1080 and 64 samples: Dance 1/25/80, Sphere-on Kiss 67/94/120/137, and Sphere-off Kiss 94. Every case improved relative to the preceding Mac renderer. Aggregate RGB RMSE fell from 24.790 to 21.771/255 (12.2% lower error); Gaussian-24 RMSE fell from 13.766 to 9.018/255 (34.5% lower broad color error). These are error reductions, not percentages of visual parity. Native stroke overlap, contour/path precision and pigment transport differences remain visible. The animation has not been marked as virtually identical or artist-approved.
 
 The isolated source export widens a centroid-membership tolerance from 1e-5 to 1e-4 to prevent the original graph dropping Dance's Main character at frames 2 and 56 through float rounding. It never saves this repair to the original file.
 

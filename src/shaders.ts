@@ -1,4 +1,5 @@
 import {BVHShaderGLSL} from 'three-mesh-bvh';
+import {contourSegmentQuery} from './contourSegments.ts';
 export const fullscreenVertex = `precision highp float;in vec3 position;out vec2 vUv;void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0,1);}`;
 export const common = `
 precision highp float;precision highp int;
@@ -55,12 +56,17 @@ vec4 paintSurface(vec2 brushUV,vec3 P,vec3 anchor,vec3 random,vec4 hsv,float opa
 // unrelated tangents on either side of a Voronoi boundary.
 const nativeNearestContour=`
 vec2 nativeNearestPosition;
-vec4 nativeNearest(vec2 p){vec2 grid=(p/vec2(uAspect,1)+.1)/1.2*(uGuideSize-1.);ivec2 center=ivec2(floor(grid+.5));vec4 best=vec4(0);float d=1e20;
+`+contourSegmentQuery+`
+vec4 nativeNearest(vec2 p){
+// The mesh segment tree is exact. Near-first traversal finds its own upper
+// bound; a full-resolution jump-flood image adds work without changing it.
+if(uContourCount>0){nativeNearestPosition=vec2(0);return contourNearest(p,vec4(0,1,1e10,1));}
+vec2 grid=(p/vec2(uAspect,1)+.1)/1.2*(uGuideSize-1.);ivec2 center=ivec2(floor(grid+.5));vec4 best=vec4(0);float d=1e20;
 for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ivec2 tc=clamp(center+ivec2(x,y),ivec2(0),ivec2(uGuideSize)-1);vec4 q=texelFetch(uGuideSurface,tc,0);float dd=dot(p-q.xy,p-q.xy);if(q.z>.5&&dd<d){d=dd;best=q;}}
-nativeNearestPosition=best.xy;return vec4(cos(best.w),sin(best.w),sqrt(d),1.);}
+nativeNearestPosition=best.xy;return contourNearest(p,vec4(cos(best.w),sin(best.w),sqrt(d),1.));}
 `;
 
-/** Original demo path: source contours drive size. No per-stroke BVH traversal. */
+/** Original demo path: source contour segment queries drive stroke size. */
 export const originalStateFragment=common+`
 in vec2 vUv;uniform sampler2D uSeeds,uSeedStyle,uSeedShape,uLabels,uGuide,uGuideSurface,uSourceDepth;uniform vec2 uGuideSize,uSourceProjection,uDepthRange;
 uniform float uAspect,uLayer,uMinMax,uNativeSeedDepth;uniform vec4 uLengths,uWidths,uOpacity,uDirection;
@@ -281,14 +287,14 @@ void main(){
  * allows expensive pigment shading to run only on visible ribbon fragments. */
 export const oilDepthFragment=common+`
 in vec2 vBrushUV;in vec3 vRandom,vPosition,vAnchorPosition;in float vOpacity;flat in float vWinner,vNativeThreshold;
-uniform sampler2D uBrush;uniform float uContrast,uFirmness,uAlphaSample,uLayer;uniform mat3 uHashRotation;uniform vec3 uHashCamera;
+uniform sampler2D uBrush;uniform float uContrast,uFirmness,uAlphaSample,uAlphaOffset,uLayer;uniform mat3 uHashRotation;uniform vec3 uHashCamera;
 layout(location=0)out vec4 winner;layout(location=1)out vec4 anchor;layout(location=2)out vec4 random;layout(location=3)out vec4 derivatives;
 // Hashed Alpha Testing, EEVEE 5.2 transparency shader (Blender Authors,
 // GPL-2.0-or-later). Its world-space thresholds are correlated across nearby
 // ribbons; independent per-stroke random thresholds change overlap coverage.
 float alphaHash(vec2 a){return fract(1e4*sin(17.*a.x+.1*a.y)*(.1+abs(sin(13.*a.y+a.x))));}
 float alphaHash3(vec3 a){return alphaHash(vec2(alphaHash(a.xy),a.z));}
-float nativeAlphaThreshold(vec3 p){float derivative=max(length(dFdx(p)),length(dFdy(p)));float scale=1./max(1e-12,.1*derivative),logScale=log2(scale),fac=fract(logScale);vec2 scales=exp2(vec2(floor(logScale),ceil(logScale)));float x=mix(alphaHash3(floor(scales.x*p)),alphaHash3(floor(scales.y*p)),fac);float a=min(fac,1.-fac),one=1.-a,threshold=x;if(a>1e-6){float denom=1./(2.*a*one);threshold=x<one?(x<a?x*x*denom:(x-.5*a)/one):1.-(1.-x)*(1.-x)*denom;}return clamp(fract(threshold+float(uAlphaSample)*.61803398875),1e-6,1.);}
+float nativeAlphaThreshold(vec3 p){float derivative=max(length(dFdx(p)),length(dFdy(p)));float scale=1./max(1e-12,.1*derivative),logScale=log2(scale),fac=fract(logScale);vec2 scales=exp2(vec2(floor(logScale),ceil(logScale)));float x=mix(alphaHash3(floor(scales.x*p)),alphaHash3(floor(scales.y*p)),fac);float a=min(fac,1.-fac),one=1.-a,threshold=x;if(a>1e-6){float denom=1./(2.*a*one);threshold=x<one?(x<a?x*x*denom:(x-.5*a)/one):1.-(1.-x)*(1.-x)*denom;}return clamp(fract(threshold+uAlphaOffset),1e-6,1.);}
 void main(){float index=mod((floor(dot(vRandom,vec3(1./3.))*37.)/36.)*36.,36.);vec2 tile=vec2(floor(mod(index,5.994)),5.-floor(index/6.));vec2 atlas=(vBrushUV+tile)/6.;
 vec2 dx=dFdx(vBrushUV),dy=dFdy(vBrushUV);float depth=-vPosition.z,depthDx=dFdx(depth),depthDy=dFdy(depth);
 float green=textureGrad(uBrush,atlas,dFdx(atlas)*(2./3.),dFdy(atlas)*(2./3.)).g;
@@ -299,19 +305,30 @@ winner=vec4((uLayer+.1*clamp(vNativeThreshold,0.,1.))*(gl_FrontFacing?1.:-1.),vB
 
 // Keep derivatives from the rasterized ribbon, rather than differentiating
 // across unrelated winning strokes during the fullscreen shading pass.
-export const originalResolveFragment=common+`
+export const originalResolveFragment=common+`precision highp usampler2D;precision highp isampler2D;`+BVHShaderGLSL.common_functions+BVHShaderGLSL.bvh_struct_definitions+BVHShaderGLSL.bvh_ray_functions+`
+uniform BVH uTransmissionBVH;uniform float uUseTransmission;
 in vec2 vUv;uniform sampler2D uNative0,uNative1,uNative2,uNative3,uColor,uNativeCanvasMap;
 uniform vec2 uProjection,uJitter,uResolution;uniform vec4 uNativeVariation[4],uNativeAppearance[4];
 vec2 nativeDx,nativeDy;vec3 nativePositionDx,nativePositionDy;float nativeFront,nativeThreshold,nativeCanvasStrength,nativeCanvasScale;
-float nativeHeight(float brush,float bump,vec2 window){float a=brush*bump*(1.-nativeThreshold);if(nativeCanvasStrength<=0.)return a;vec2 uv=(window*vec2(1.,uResolution.y/uResolution.x)+1.)*nativeCanvasScale;float canvas=dot(textureLod(uNativeCanvasMap,uv,0.).rgb,vec3(.2126,.7152,.0722));float b=canvas*bump*nativeCanvasStrength,k=bump*nativeCanvasStrength;if(k<=.000001)return max(a,b);float h=clamp(.5+.5*(a-b)/k,0.,1.);return mix(b,a,h)+k*h*(1.-h);}
-// All native stroke vertices have Back Plane=0, including floor strokes.
-// Their material uses IOR=1000; the canvas's IOR=2 branch does not apply to
-// them. Use its stable high-IOR limit: pigment follows the source anchor.
-// Approximating EEVEE ray storage without its thickness-aware screen tracing
-// made tiny silhouette misses paint whole white ribbons across the shoulder.
-// The unpainted transmission lighting still includes the animated color-only
-// Sphere, while the anchor and all stroke geometry remain source-only.
-vec3 nativePigment(vec3 p,vec3 anchor,int layer){vec2 uv=anchor.xy/max(.000001,-anchor.z)*uProjection*.5+.5;return textureLod(uColor,clamp(uv,0.,1.),0.).rgb;}
+float nativeHeight(float brush,float bump,vec2 window){float a=brush*bump*(1.-nativeThreshold);if(nativeCanvasStrength<=0.)return a;vec2 uv=(window*vec2(1.,uResolution.y/uResolution.x)+1.)*nativeCanvasScale;float canvas=dot(textureLod(uNativeCanvasMap,uv,0.).rgb,vec3(.2126,.7152,.0722));float b=canvas*bump*nativeCanvasStrength,k=bump*nativeCanvasStrength;if(k<=0.)return max(a,b);float h=max(k-abs(a-b),0.)/k;return max(a,b)+h*h*h*k/6.;}
+// Native strokes have Back Plane=0 and material IOR=1000. Trace finite
+// refraction against unpainted source geometry at nominal EEVEE packed IOR=510;
+// retain the source-anchor projection when the ray misses. This does not yet
+// reproduce EEVEE stochastic IOR packing, thickness-aware screen tracing or
+// denoising. The animated Sphere contributes only to transmission color;
+// anchors, scattering and stroke geometry remain source-only.
+vec3 nativePigment(vec3 p,vec3 anchor,int layer){
+ vec2 uv=anchor.xy/max(.000001,-anchor.z)*uProjection*.5+.5;
+ if(uUseTransmission>.5){
+  // Finite refraction against the original unpainted source geometry.
+  vec3 N=normalize(p-anchor),I=normalize(p);vec3 D=refract(I,N,1./510.);
+  uvec4 indices=uvec4(0);vec3 normal=vec3(0),bary=vec3(0);float side=0.,distance=1e20;
+  if(bvhIntersectFirstHit(uTransmissionBVH,p+D*.00001,D,indices,normal,bary,side,distance)){
+   vec3 hit=p+D*(distance+.00001);uv=hit.xy/max(.000001,-hit.z)*uProjection*.5+.5;
+  }
+ }
+ return textureLod(uColor,clamp(uv,0.,1.),0.).rgb;
+}
 `+oilSurface.replace('uniform sampler2D uBrush;uniform float uContrast,uFirmness,uDebug,uAlphaSample;','uniform sampler2D uBrush;float uContrast,uFirmness;uniform float uDebug,uAlphaSample;').replace('vec2 dx=dFdx(atlas),dy=dFdy(atlas);','vec2 dx=nativeDx/6.,dy=nativeDy/6.;').replaceAll('dFdx(P)','nativePositionDx').replaceAll('dFdy(P)','nativePositionDy').replace('(gl_FrontFacing?1.:-1.)','nativeFront').replace('hsv.x*(1.+brushUV.x)','hsv.x*(1.+smoothstep(0.,1.,brushUV.x))').replace('float height=tex.r*hsv.a;','float height=nativeHeight(tex.r,hsv.a,vUv);').replace('vec2 dh=vec2(textureGrad(uBrush,atlas+dx*.1,dx*(2./3.),dy*(2./3.)).r,textureGrad(uBrush,atlas+dy*.1,dx*(2./3.),dy*(2./3.)).r)*hsv.a-height;','vec2 dh=vec2(nativeHeight(textureGrad(uBrush,atlas+dx*.1,dx*(2./3.),dy*(2./3.)).r,hsv.a,vUv+vec2(.1/uResolution.x,0)),nativeHeight(textureGrad(uBrush,atlas+dy*.1,dx*(2./3.),dy*(2./3.)).r,hsv.a,vUv+vec2(0,.1/uResolution.y)))-height;')+`
 out vec4 color;
 void main(){ivec2 tc=ivec2(gl_FragCoord.xy);vec4 hit=texelFetch(uNative0,tc,0);if(abs(hit.r)<1.)discard;

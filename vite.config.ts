@@ -1,17 +1,28 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
+import { bridgeApi } from "./tools/bridge_api.ts";
 export default defineConfig({
-  plugins:[{
-    name:'manual-refresh-source-invalidation',
-    configureServer(server){
-      const source=resolve('src').replaceAll('\\','/')+'/';
-      const invalidate=(file:string)=>{if(file.replaceAll('\\','/').startsWith(source))server.environments.client.moduleGraph.invalidateAll();};
-      // HMR remains disabled, but a manual refresh must get a consistent source
-      // graph rather than a mixture of cached and newly transformed modules.
-      server.watcher.on('change',invalidate);server.watcher.on('add',invalidate);
-      server.httpServer?.once('close',()=>{server.watcher.off('change',invalidate);server.watcher.off('add',invalidate);});
+  plugins: [
+    {
+      name: "manual-refresh-source-invalidation",
+      configureServer(server) {
+        server.middlewares.use(bridgeApi(resolve(".")));
+        const source = resolve("src").replaceAll("\\", "/") + "/";
+        const invalidate = (file: string) => {
+          if (file.replaceAll("\\", "/").startsWith(source))
+            server.environments.client.moduleGraph.invalidateAll();
+        };
+        // HMR remains disabled, but a manual refresh must get a consistent source
+        // graph rather than a mixture of cached and newly transformed modules.
+        server.watcher.on("change", invalidate);
+        server.watcher.on("add", invalidate);
+        server.httpServer?.once("close", () => {
+          server.watcher.off("change", invalidate);
+          server.watcher.off("add", invalidate);
+        });
+      },
     },
-  }],
+  ],
   server: {
     // Heavy GPU scenes and unsaved artistic settings should survive code edits.
     // Refresh the review tab explicitly after changing renderer code.
@@ -29,6 +40,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         studio: resolve("index.html"),
+        bridge: resolve("bridge.html"),
         animation: resolve("animation.html"),
         oilLab: resolve("oil-lab.html"),
         calibration: resolve("calibration.html"),

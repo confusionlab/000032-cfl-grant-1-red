@@ -64,7 +64,11 @@ export function parseSourceTopology(buffer: ArrayBuffer): SourceTopology[] {
     throw new Error("Unexpected topology data.");
   return result;
 }
-export type ContourSample = { x: number; y: number; tx: number; ty: number };
+export type ContourSample = {
+  x: number; y: number; tx: number; ty: number;
+  /** The following vertex of this same visible curve. Never bridge occlusions. */
+  next?: { x: number; y: number; tx: number; ty: number };
+};
 type SourcePart = {
   role: number;
   sourceLayer?: number;
@@ -148,20 +152,27 @@ export function sourceCornerSelection(
   parts: SourcePart[],
   camera: T.PerspectiveCamera,
   visibility?: SourceVisibility,
+  cornerIds?: Uint32Array,
 ): Uint8Array {
   const own = !visibility;
   visibility ??= new SourceVisibility(source, parts, camera);
   const selection = new Uint8Array(source.length / 6),
     point = new T.Vector3(),
     projected = new T.Vector3(),
-    cache = new Map<string, number>();
+    cache = new Map<string, number>(),
+    selected = new Map<number, number>();
   for (const part of parts)
     for (
       let vertex = part.offset;
       vertex < part.offset + part.vertices;
       vertex++
     ) {
+      const corner = cornerIds?.[vertex];
+      if (corner !== undefined && selected.has(corner)) { selection[vertex] = selected.get(corner)!; continue; }
       const i = vertex * 6;
+      // Live sources provide a unique ID for each welded point with the same
+      // normal. Cache rejected points as well as visible points.
+      if(corner !== undefined) selected.set(corner, 0);
       const layer = part.sourceLayer ?? (part.role === 2 ? 2 : 1),
         padding = layer === 1 ? 0.2 : 0;
       point.set(source[i], source[i + 1], source[i + 2]);
@@ -189,6 +200,7 @@ export function sourceCornerSelection(
         cache.set(key, visible);
       }
       selection[vertex] = visible;
+      if(corner !== undefined)selected.set(corner, visible);
     }
   if (own) visibility.dispose();
   return selection;
@@ -336,14 +348,15 @@ export function meshContourSamples(
       world.copy(points[edge - 1]).lerp(points[edge], t);
       view.copy(world).project(camera);
       const x = (view.x + 1) * 0.5 * aspect,
-        y = (view.y + 1) * 0.5;
+        y = (view.y + 1) * 0.5,
+        padding = topology.layer === 1 ? 0.1 : 0;
       if (
         view.z > 1 ||
         view.z < -1 ||
-        x < -0.1 * aspect ||
-        x > 1.1 * aspect ||
-        y < -0.1 ||
-        y > 1.1 ||
+        x < -padding * aspect ||
+        x > (1 + padding) * aspect ||
+        y < -padding ||
+        y > 1 + padding ||
         !visibility.visible(world, topology.layer)
       ) {
         emit();
@@ -365,6 +378,7 @@ export function meshContourSamples(
     const first = curve[0],
       last = curve.at(-1)!,
       sign = last.x - first.x + last.y - first.y >= 0 ? 1 : -1;
+    const curveSamples: ContourSample[] = [];
     for (let i = 0; i < curve.length; i++) {
       const a = curve[Math.max(0, i - 1)],
         b = curve[Math.min(curve.length - 1, i + 1)],
@@ -372,13 +386,16 @@ export function meshContourSamples(
         dy = b.y - a.y,
         length = Math.hypot(dx, dy);
       if (length > 1e-9)
-        samples.push({
+        curveSamples.push({
           x: curve[i].x,
           y: curve[i].y,
           tx: (dx / length) * sign,
           ty: (dy / length) * sign,
         });
     }
+    for (let i = 0; i < curveSamples.length - 1; i++)
+      curveSamples[i].next = { ...curveSamples[i + 1] };
+    samples.push(...curveSamples);
   }
   return samples;
 }

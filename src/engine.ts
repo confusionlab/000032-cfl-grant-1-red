@@ -1,3 +1,5 @@
+import {disposeGltf} from './gltfResources';
+import {livePaintSource} from './livePaintSource';
 import {compactGaps} from './repair';
 import {SourceSurfaces} from './surfaces';
 import * as T from "three";
@@ -29,9 +31,10 @@ import {screenSeeds,strokeRandom,ribbonRandom,sourceMeshSeeds,type ScreenSeed} f
 import {GapSelector} from "./gaps";
 import {CoveragePeeler} from "./coverage";
 import {loadBlenderDisplay} from "./display";
-import {subpixelSamples,accumulationMaterial,accumulationTargets} from "./sampling";
+import {subpixelSamples,accumulationMaterial,accumulationTargets,blenderTransparencySample} from "./sampling";
 import {yieldTask,waitForGpu} from './tasks';
 import {PigmentField} from './pigmentField';
+import {TransmissionSurface} from './transmissionSurface';
 import type {SequenceFrame} from './sequences';
 import {meshContourSamples,sourceCornerSelection,SourceVisibility,type SourceTopology,type ContourSample} from './nativeContours';
 
@@ -69,7 +72,7 @@ void main(){vec2 uv=vUv-uJitter*.5;color=texture(uImage,uv);if(uOriginalCanvas>.
  color=vec4(vec3(value*gray),1);
 }}`;
 
-class StrokeLayer {
+export class StrokeLayer {
   state: T.WebGLRenderTarget;
   paths=[0,1].map(()=>new T.WebGLRenderTarget(1,1,{type:T.FloatType,minFilter:T.NearestFilter,magFilter:T.NearestFilter,depthBuffer:false}));
   pathMaterials:T.RawShaderMaterial[]=[];
@@ -203,7 +206,7 @@ class StrokeLayer {
       uJitter:uniform(engine.jitter),
       uBrush: uniform(null),
       uContrast: uniform(0.5),
-      uDebug:uniform(0),uAlphaSample:uniform(0),uHashCamera:uniform(new T.Vector3()),uHashRotation:uniform(new T.Matrix3()),uNativeView:uniform(new T.Matrix4()),
+      uDebug:uniform(0),uAlphaSample:uniform(0),uAlphaOffset:uniform(blenderTransparencySample(0)),uHashCamera:uniform(new T.Vector3()),uHashRotation:uniform(new T.Matrix3()),uNativeView:uniform(new T.Matrix4()),
       uFirmness: uniform(1),
       uBump: uniform(1),
       uCanvas: uniform(0),
@@ -253,14 +256,11 @@ class StrokeLayer {
       this.engine.layerBounds.get(this.description.id),
       ...[
         "Coverage Detail",
-        "Min Stroke Width",
-        "Max Stroke Width",
-        "Min Stroke Length",
-        "Max Stroke Length",
         "Fill Coverage",
         "Curve Detail Level",
-        "Max Stroke Opacity",
       ].map((k) => s[k]),
+      num(s,"Max Stroke Opacity",1)>0,
+      ...(this.coveragePass>0?["Min Stroke Width","Max Stroke Width","Min Stroke Length","Max Stroke Length"].map(k=>s[k]):[]),
     ]);
     if (key === this.seedKey) return;
     this.seedKey = key;
@@ -309,6 +309,10 @@ class StrokeLayer {
     this.uniforms.uSeeds.value = this.seeds;
     this.state.setSize(this.size, this.size);
     (this.uniforms.uStateSize.value as T.Vector2).set(this.size, this.size);
+    // Replacing an instance attribute alone leaves three.js's cached draw
+    // capacity at the previous frame's count. Release that binding before
+    // installing a larger cloud, and free its old GPU instance buffer.
+    this.mesh.geometry.dispose();
     this.mesh.geometry.setAttribute(
       "aIndex",
       new T.InstancedBufferAttribute(
@@ -326,6 +330,7 @@ class StrokeLayer {
     selected.forEach((c,i)=>data.set([c.x/this.engine.aspect,c.y,0,1],i*4));
     this.seeds.dispose();this.seeds=new T.DataTexture(data,this.size,this.size,T.RGBAFormat,T.FloatType);this.seeds.needsUpdate=true;this.uniforms.uSeeds.value=this.seeds;
     this.state.setSize(this.size,this.size);(this.uniforms.uStateSize.value as T.Vector2).set(this.size,this.size);
+    this.mesh.geometry.dispose();
     this.mesh.geometry.setAttribute('aIndex',new T.InstancedBufferAttribute(Float32Array.from({length:this.count},(_,i)=>i),1));this.mesh.geometry.instanceCount=this.count;
   }
   clear(){this.count=0;this.mesh.geometry.instanceCount=0;this.coverageMesh.geometry.instanceCount=0;}
@@ -333,12 +338,16 @@ class StrokeLayer {
     const p=this.mesh.material.uniforms;p.uBump.value=num(s,"Bump Strength",1);p.uCanvas.value=num(s,"Canvas Strength");p.uColorVariation.value=v4(num(s,"Hue Vairation"),num(s,"Saturation Variation"),num(s,"Value Variation"),0);
   }
   update(s: Settings) {
+    for(const _ of this.updateSteps(s)){}
+  }
+  *updateSteps(s: Settings):Generator<void> {
     this.reseed(s);
     const segments = Math.max(
       2,
       Math.round(num(s, "Curve Detail Level", 5) * 2)+(flag(s,'Original Demo')?1:0),
     );
     if (segments !== this.detail) {
+      this.mesh.geometry.dispose();
       this.detail = segments;
       const pos: number[] = [],
         uv: number[] = [],
@@ -377,7 +386,9 @@ class StrokeLayer {
       u.uGapRaw.value=g.raw.texture;u.uGapNearest.value=g.result.texture;u.uGapSize.value=g.size;u.uGapSpacing.value=g.spacing;
     }
     const surface=this.engine.surfaces.get(this.description.id,this.engine.sourceMode==="plate");u.uOwnBVH.value=surface.own;u.uSceneBVH.value=surface.all;u.uUseSurface.value=!original&&surface.all?1:0;
+    if(this.coverageMesh.geometry.getAttribute('position')?.count!==this.mesh.geometry.index?.count||this.coverageMesh.geometry.getAttribute('aIndex')!==this.mesh.geometry.getAttribute('aIndex')){
     this.coverageMesh.geometry.dispose();const flat=this.mesh.geometry.toNonIndexed(),coverGeometry=new T.InstancedBufferGeometry();coverGeometry.setAttribute('position',flat.getAttribute('position'));coverGeometry.setAttribute('uv',flat.getAttribute('uv'));coverGeometry.setAttribute('aIndex',this.mesh.geometry.getAttribute('aIndex'));coverGeometry.instanceCount=this.count;this.coverageMesh.geometry=coverGeometry;
+    }
     u.uLabels.value = this.engine.labels;
     u.uOwnMask.value=this.engine.sourceMode==="plate"?this.engine.plateMasks.get(this.description.id):this.engine.ownTargets.get(this.description.id)?.texture;u.uHasOwnMask.value=u.uOwnMask.value?1:0;
     u.uColor.value = this.engine.pigmentColor??this.engine.sourceColor;
@@ -453,8 +464,21 @@ class StrokeLayer {
     const guide=original?this.engine.originalFlows[this.description.id===2?1:0].textures(false,1024):this.engine.flow.textures(this.engine.sourceMode==='plate',num(s,"Contour Resolution",160));
     u.uGuide.value=guide.contour;u.uGuideSurface.value=guide.surface;u.uGuideSize.value=guide.size;
     p.uGuide.value=guide.contour;p.uBoundary.value=guide.actor;p.uGuideSurface.value=guide.surface;p.uGuideSize.value=guide.size;
+    if(original){const exact=this.engine.originalFlows[this.description.id===2?1:0].segmentUniforms;Object.assign(u,exact);Object.assign(p,exact);}
     this.engine.pass(this.stateMaterial, this.state);
-    if(original){
+    yield;
+    if(original&&this.engine.interactivePaint){
+      // Invalid strokes already clip out in the vertex shader. Drawing the
+      // candidates avoids two synchronous GPU readbacks on every interaction.
+      // Offline exports retain sorted, compact batches below.
+      if(!this.nativeBatches.length||this.nativeBatches[0].attribute!==this.mesh.geometry.getAttribute('aIndex')||this.nativeBatches[0].count!==this.count){
+      const indices=new T.InstancedInterleavedBuffer(Float32Array.from({length:this.count},(_,i)=>i),1);
+      const attribute=new T.InterleavedBufferAttribute(indices,1,0);
+      this.nativeBatches=this.count?[{attribute,count:this.count}]:[];
+      this.mesh.geometry.setAttribute('aIndex',attribute);
+      this.mesh.geometry.instanceCount=this.count;
+      }
+    }else if(original){
       // Seed candidates cover the camera plane, but only the visible source
       // contributes strokes. Do not submit millions of rejected ribbon vertices.
       const shapes=new Float32Array(this.size*this.size*4);
@@ -471,12 +495,15 @@ class StrokeLayer {
       this.nativeBatches=[];for(let i=0;i<visible.length;i+=batchSize)this.nativeBatches.push({attribute:new T.InterleavedBufferAttribute(indexBuffer,1,i),count:Math.min(batchSize,visible.length-i)});
       this.mesh.geometry.setAttribute('aIndex',new T.InterleavedBufferAttribute(indexBuffer,1,0));this.mesh.geometry.instanceCount=visible.length;
     }
+    this.coverageMesh.geometry.setAttribute('aIndex',this.mesh.geometry.getAttribute('aIndex'));
+    this.coverageMesh.geometry.instanceCount=this.mesh.geometry.instanceCount;
     p.uPathPoints.value=segments+1;for(const target of this.paths)target.setSize(this.size,this.size*(segments+1));
-    if(original){const steps=Math.round(num(s,'Curve Detail Level',5));const normal=new T.Vector3(0,0,-1).applyQuaternion(this.engine.camera.quaternion),preferred=normal.clone().cross(new T.Vector3(0,0,1)).applyAxisAngle(normal,num(s,'Directional Flow')).applyQuaternion(this.engine.camera.quaternion.clone().invert());(p.uNativePreferred.value as T.Vector2).set(preferred.x,preferred.y);p.uNativeSteps.value=steps;p.uNativeSmooth.value=num(s,'Smooth Iterations',1);const cameraQ=this.engine.camera.quaternion,spiralQ=new T.Quaternion().setFromUnitVectors(new T.Vector3(0,0,1),new T.Vector3(0,0,-1).applyQuaternion(cameraQ)),inverseCamera=cameraQ.clone().invert(),sx=new T.Vector3(1,0,0).applyQuaternion(spiralQ).applyQuaternion(inverseCamera),sy=new T.Vector3(0,1,0).applyQuaternion(spiralQ).applyQuaternion(inverseCamera);(p.uNativeSpiralBasis.value as T.Vector4).set(sx.x,sx.y,sy.x,sy.y);for(const target of this.nativeCurveTargets)target.setSize(this.size,this.size*(segments+1));
-      for(let iteration=0;iteration<=steps;iteration++){p.uNativeIteration.value=iteration;p.uNativePrevious.value=this.nativeCurveTargets[1-iteration%2].texture;this.engine.pass(this.pathMaterials[0],this.nativeCurveTargets[iteration%2]);}
+    if(original){const steps=Math.round(num(s,'Curve Detail Level',5));const normal=new T.Vector3(0,0,-1).applyQuaternion(this.engine.camera.quaternion),preferred=normal.clone().cross(this.engine.nativeWorldUp).applyAxisAngle(normal,num(s,'Directional Flow')).applyQuaternion(this.engine.camera.quaternion.clone().invert());(p.uNativePreferred.value as T.Vector2).set(preferred.x,preferred.y);p.uNativeSteps.value=steps;p.uNativeSmooth.value=num(s,'Smooth Iterations',1);const cameraQ=this.engine.camera.quaternion,spiralQ=new T.Quaternion().setFromUnitVectors(new T.Vector3(0,0,1),new T.Vector3(0,0,-1).applyQuaternion(cameraQ)),inverseCamera=cameraQ.clone().invert(),sx=new T.Vector3(1,0,0).applyQuaternion(spiralQ).applyQuaternion(inverseCamera),sy=new T.Vector3(0,1,0).applyQuaternion(spiralQ).applyQuaternion(inverseCamera);(p.uNativeSpiralBasis.value as T.Vector4).set(sx.x,sx.y,sy.x,sy.y);for(const target of this.nativeCurveTargets)target.setSize(this.size,this.size*(segments+1));
+      for(let iteration=0;iteration<=steps;iteration++){p.uNativeIteration.value=iteration;p.uNativePrevious.value=this.nativeCurveTargets[1-iteration%2].texture;this.engine.pass(this.pathMaterials[0],this.nativeCurveTargets[iteration%2]);yield;}
       p.uCurvePositions.value=this.nativeCurveTargets[steps%2].texture;this.engine.pass(this.nativeCurveMaterials[0],this.paths[0]);
+      yield;
       const smoothing=Math.max(0,Math.min(12,Math.round(num(s,'Smooth Iterations',1))));let positions=this.paths[0].texture;
-      for(let i=0;i<smoothing;i++){p.uCurvePositions.value=positions;const target=this.nativeCurveTargets[i%2];this.engine.pass(this.nativeCurveMaterials[1],target);positions=target.texture;}
+      for(let i=0;i<smoothing;i++){p.uCurvePositions.value=positions;const target=this.nativeCurveTargets[i%2];this.engine.pass(this.nativeCurveMaterials[1],target);positions=target.texture;yield;}
       p.uCurvePositions.value=positions;this.engine.pass(this.pathMaterials[1],this.paths[1]);p.uCurvePositions.value=this.paths[0].texture;
     }else{this.engine.pass(this.pathMaterials[0],this.paths[0]);this.engine.pass(this.pathMaterials[1],this.paths[1]);}
   }
@@ -496,11 +523,14 @@ class StrokeLayer {
 
 export class PaintEngine {
   nativeSeedRevision=0;
-  private nativeSeedSource:{data:Float32Array;triangles:Uint32Array;parts:SequenceFrame['parts'];selection?:Uint8Array}|null=null;
+  nativeWorldUp=new T.Vector3(0,0,1);
+  private nativeSeedSource:{data:Float32Array;triangles:Uint32Array;parts:SequenceFrame['parts'];selection?:Uint8Array;cornerIds?:Uint32Array}|null=null;
   private nativeSeedCache=new Map<string,ScreenSeed[]>();
   private nativeVisibility:SourceVisibility|null=null;
   nativeDepthRanges=new Map<number,[number,number]>();
   renderQuality = true;
+  interactivePreview = false;
+  get interactivePaint(){return this.interactivePreview&&!this.exporting;}
   suspendPreview=false;previewSampleCount=0;readonly previewSampleLimit=32;
   private previewFilm:T.WebGLRenderTarget[]=[];private previewBlend=accumulationMaterial();private previewOffsets=subpixelSamples(32);
   jitter=new T.Vector2();
@@ -523,14 +553,16 @@ export class PaintEngine {
   labelTarget: T.WebGLRenderTarget;
   normalTarget: T.WebGLRenderTarget;
   sourceDepthTarget=new T.WebGLRenderTarget(1,1,{type:T.FloatType,minFilter:T.NearestFilter,magFilter:T.NearestFilter});
+  private transmissionSurface=new TransmissionSurface();
   originalWinnerTarget=new T.WebGLRenderTarget(1,1,{type:T.FloatType,count:4,minFilter:T.NearestFilter,magFilter:T.NearestFilter});
-  private originalResolveMaterial=material(fullscreenVertex,originalResolveFragment,{uNative0:uniform(this.originalWinnerTarget.textures[0]),uNative1:uniform(this.originalWinnerTarget.textures[1]),uNative2:uniform(this.originalWinnerTarget.textures[2]),uNative3:uniform(this.originalWinnerTarget.textures[3]),uColor:uniform(null),uBrush:uniform(null),uNativeVariation:uniform(Array.from({length:4},()=>new T.Vector4())),uNativeAppearance:uniform(Array.from({length:4},()=>new T.Vector4())),uProjection:uniform(new T.Vector2()),uJitter:uniform(this.jitter),uResolution:uniform(new T.Vector2()),uDebug:uniform(0),uAlphaSample:uniform(0)});
+  private originalResolveMaterial=material(fullscreenVertex,originalResolveFragment,{uNative0:uniform(this.originalWinnerTarget.textures[0]),uNative1:uniform(this.originalWinnerTarget.textures[1]),uNative2:uniform(this.originalWinnerTarget.textures[2]),uNative3:uniform(this.originalWinnerTarget.textures[3]),uColor:uniform(null),uBrush:uniform(null),uNativeVariation:uniform(Array.from({length:4},()=>new T.Vector4())),uNativeAppearance:uniform(Array.from({length:4},()=>new T.Vector4())),uProjection:uniform(new T.Vector2()),uJitter:uniform(this.jitter),uResolution:uniform(new T.Vector2()),uDebug:uniform(0),uAlphaSample:uniform(0),uTransmissionBVH:uniform(this.transmissionSurface.empty),uUseTransmission:uniform(0)});
   private sourceDepthMaterial=new T.ShaderMaterial({vertexShader:'varying float z;void main(){vec4 p=modelViewMatrix*vec4(position,1.);z=-p.z;gl_Position=projectionMatrix*p;}',fragmentShader:'varying float z;void main(){gl_FragColor=vec4(z,0.,0.,1.);}',side:T.DoubleSide});
   paintTarget: T.WebGLRenderTarget;
   coverageTarget: T.WebGLRenderTarget;
   sourceColor: T.Texture | null = null;
   pigmentColor:T.Texture|null=null;
   pigmentField=new PigmentField();
+  private transmissionInputs:{frame:SequenceFrame;source:Float32Array;occluder:Float32Array|null}|null=null;
   labels: T.Texture | null = null;
   normals: T.Texture | null = null;
   brush: T.Texture | null = null;
@@ -567,18 +599,39 @@ export class PaintEngine {
   private changedLayers = new Set<string>();
   private frameListeners = new Set<() => void>();
   private stateDirty = true;
+  get needsStrokeGeneration(){return this.stateDirty;}
   private liveSourceDirty = true;
+  private paintSourceDirty = true;
+  private liveOriginalDirty = true;
+  private liveGeometryDirty = true;
+  private liveGeometrySource:ReturnType<typeof livePaintSource>|null=null;
   private labelMaterials = new Map<number, T.MeshBasicMaterial>();
   private normalMaterial = new T.MeshNormalMaterial();
   private sequenceGroup = new T.Group();
   private sequenceLighting:T.Texture|null=null;
   private sequencePigmentLighting:T.Texture|null=null;
   private sequenceTransmissionLighting:T.Texture|null=null;
-  private sequenceRestore:{camera:T.Matrix4;projection:T.Matrix4;aspect:number;fps:number;time:number;roles:Map<T.Mesh,number>;materials:Map<T.Mesh,T.Material|T.Material[]>}|null=null;
+  private sequenceRestore:{camera:T.Matrix4;cameraAutoUpdate:boolean;cameraWorldAutoUpdate:boolean;projection:T.Matrix4;aspect:number;fps:number;time:number;roles:Map<T.Mesh,number>;materials:Map<T.Mesh,T.Material|T.Material[]>}|null=null;
   private exporting=false;
+  onPreparationProgress?: (fraction: number) => void;
+  previewCancelled?: () => boolean;
+  previewYieldDelay=4;
+  private interactiveWinnerValid=false;
+  private reuseInteractiveWinner=false;
   graphicsInfo(){const gl=this.renderer.getContext(),extension=gl.getExtension('WEBGL_debug_renderer_info');return String(extension?gl.getParameter(extension.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER));}
   private canvasMap:T.Texture|null=null;
   private lastPass='initialization';
+  private previewCopy = material(fullscreenVertex, `precision highp float;in vec2 vUv;uniform sampler2D uImage;out vec4 color;void main(){color=texture(uImage,vUv);}`, {uImage:uniform(null)});
+  capturePreview() {
+    const texture=new T.FramebufferTexture(this.canvas.width,this.canvas.height);
+    this.renderer.setRenderTarget(null);
+    this.renderer.copyFramebufferToTexture(texture);
+    return texture;
+  }
+  presentPreview(texture:T.Texture) {
+    this.previewCopy.uniforms.uImage.value=texture;
+    this.pass(this.previewCopy,null);
+  }
   private pigmentDirty=false;
   constructor(
     public canvas: HTMLCanvasElement,
@@ -628,11 +681,16 @@ export class PaintEngine {
     this.camera.projectionMatrixInverse
       .copy(this.camera.projectionMatrix)
       .invert();
-    this.controls = new OrbitControls(this.camera, canvas);
+    // Offscreen preview workers have no DOM or orbit input. Their camera is
+    // supplied by the authoring frame; the editor keeps its own source canvas.
+    this.controls = typeof document === 'undefined'
+      ? {target:new T.Vector3(),enabled:false,update(){},dispose(){},addEventListener(){}} as unknown as OrbitControls
+      : new OrbitControls(this.camera, canvas);
     this.controls.target.set(0, 0.9, 0);
     this.controls.enableDamping = false;
     this.controls.addEventListener("change", () => {
       if (this.sourceMode === "gltf") {
+        this.liveOriginalDirty = true;
         this.liveSourceDirty = true;
         this.stateDirty = true;
         this.requestRender();
@@ -701,7 +759,7 @@ export class PaintEngine {
     this.resize(1920);
     for (const l of shot.layers)
       this.settings.set(l.name, structuredClone(l.settings));
-    canvas.addEventListener('webglcontextrestored',()=>{this.liveSourceDirty=true;this.pigmentDirty=true;this.stateDirty=true;this.changedLayers.clear();this.guideVersion++;this.requestRender();});
+    canvas.addEventListener('webglcontextrestored',()=>{this.liveOriginalDirty=true;this.paintSourceDirty=true;this.liveSourceDirty=true;this.pigmentDirty=true;this.stateDirty=true;this.changedLayers.clear();this.guideVersion++;this.requestRender();});
   }
   async load(onProgress: (message: string) => void) {
     onProgress("Loading the original oil brush and Blender shot buffers…");
@@ -790,35 +848,47 @@ export class PaintEngine {
     if(this.canvasMap)return;
     const texture=await new EXRLoader().setDataType(T.HalfFloatType).loadAsync('/animation/original/stucco.exr');texture.wrapS=texture.wrapT=T.RepeatWrapping;texture.minFilter=T.LinearFilter;texture.magFilter=T.LinearFilter;texture.colorSpace=T.NoColorSpace;this.canvasMap=texture;
   }
-  setGltf(gltf: GLTF) {
+  /** Live authoring input uses only the original brush/LUT; no Blender plates. */
+  async loadLive(onProgress: (message: string) => void) {
+    onProgress('Loading the original oil brush…');
+    this.fallbackLights = this.scene.children.filter(o => (o as T.Light).isLight);
+    this.fallbackLights.forEach(o => this.scene.remove(o));
+    const brush = await new EXRLoader().setDataType(T.HalfFloatType).loadAsync('/shot/' + this.shot.brush);
+    brush.colorSpace = T.LinearSRGBColorSpace;
+    brush.generateMipmaps = true;
+    brush.minFilter = T.LinearMipmapLinearFilter;
+    brush.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.brush = brush;
+    Object.assign(this.postMaterial.uniforms, await loadBlenderDisplay());
+    if(this.shot.layers.some(l=>flag(l.settings,'Original Demo')))await this.loadOriginalCanvas();
+    for (const layer of this.shot.layers) {
+      const item = new StrokeLayer(layer, this);
+      this.layers.push(item);
+      this.paintScene.add(item.mesh);
+    }
+    for (let pass = 1; pass <= 3; pass++) this.fills.push(this.shot.layers.map(layer => new StrokeLayer(layer, this, pass)));
+    this.sourceMode = 'gltf';
+    this.controls.enabled = false;
+    this.ready = true;
+    this.suspendPreview = true;
+    onProgress('Ready for Blender scene');
+  }
+  private fallbackLights: T.Object3D[] | null = null;
+  setGltf(gltf: GLTF, preserveMaterials = false, retainPrevious = false) {
     this.clearSequence();
     if (this.gltf) {
       this.mixer?.stopAllAction();
       this.mixer?.uncacheRoot(this.gltf.scene);
       this.scene.remove(this.gltf.scene);
-      const geometry = new Set<T.BufferGeometry>(),
-        materials = new Set<T.Material>(),
-        skeletons = new Set<T.Skeleton>();
-      this.gltf.scene.traverse((o) => {
-        if ((o as T.Mesh).isMesh) {
-          const m = o as T.Mesh;
-          geometry.add(m.geometry);
-          for (const material of Array.isArray(m.material)
-            ? m.material
-            : [m.material])
-            materials.add(material);
-          if ((m as T.SkinnedMesh).isSkinnedMesh)
-            skeletons.add((m as T.SkinnedMesh).skeleton);
-        }
-      });
-      geometry.forEach((g) => g.dispose());
-      materials.forEach((m) => m.dispose());
-      skeletons.forEach((s) => s.dispose());
+      if (!retainPrevious) disposeGltf(this.gltf);
     }
     this.time = 0;
     this.roleMap.clear();
     this.originalMaterials.clear();
     this.gltf = gltf;
+    this.liveOriginalDirty = true;
+    this.liveGeometryDirty = true; this.liveGeometrySource = null;
+    this.paintSourceDirty = true;
     this.scene.add(gltf.scene);
     gltf.scene.traverse((o) => {
       if (!(o as T.Mesh).isMesh) return;
@@ -843,6 +913,12 @@ export class PaintEngine {
                   : 1;
       this.roleMap.set(mesh, role);
       this.originalMaterials.set(mesh, mesh.material);
+      if (preserveMaterials) {
+        mesh.frustumCulled = false;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        return;
+      }
       const base =
         role === 2
           ? this.shot.sourcePalette.MAT_Red
@@ -869,6 +945,37 @@ export class PaintEngine {
     this.mixer.setTime(0);
     this.liveSourceDirty = true;
   }
+  /** Exact authoring-frame evaluation, with a camera already in glTF axes. */
+  setLiveFrame(time: number, camera: {matrixWorld: number[]; projection: number[]; near: number; far: number}, resolution: number[], geometryChanged = true) {
+    if (this.fallbackLights === null) {
+      this.fallbackLights = this.scene.children.filter(o => (o as T.Light).isLight);
+      this.fallbackLights.forEach(o => this.scene.remove(o));
+    }
+    this.playing = false;
+    this.time = time;
+    if (geometryChanged) {
+      this.mixer?.setTime(time);
+      this.gltf?.scene.updateMatrixWorld(true);
+    }
+    const cameraChanged=!camera.matrixWorld.every((v,i)=>v===this.camera.matrixWorld.elements[i])||!camera.projection.every((v,i)=>v===this.camera.projectionMatrix.elements[i])||resolution[1]!==this.shot.resolution[1];
+    this.shot.resolution = [...resolution];
+    this.camera.matrixAutoUpdate = false;
+    this.camera.matrixWorldAutoUpdate = false;
+    this.camera.matrix.fromArray(camera.matrixWorld);
+    this.camera.matrixWorld.copy(this.camera.matrix);
+    this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
+    this.camera.matrixWorld.decompose(this.camera.position, this.camera.quaternion, this.camera.scale);
+    this.camera.projectionMatrix.fromArray(camera.projection);
+    this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
+    this.camera.near = camera.near;
+    this.camera.far = camera.far;
+    this.camera.fov = 2 * Math.atan(1 / camera.projection[5]) * 180 / Math.PI;
+    const aspect = resolution[0] / resolution[1];
+    if (aspect !== this.aspect) {this.aspect = aspect; this.resize(this.canvas.width);}
+    this.camera.aspect = aspect;
+    this.controls.enabled = false;
+    this.invalidateLiveScene(geometryChanged, cameraChanged);
+  }
   async importGlb(file: File) {
     const gltf = await new GLTFLoader().parseAsync(
       await file.arrayBuffer(),
@@ -886,9 +993,10 @@ export class PaintEngine {
   /** Evaluated raw source geometry, including GN animation, never painted data. */
   setSequenceFrame(frame:SequenceFrame,data:Float32Array,lighting:T.Texture,fps:number,resolution=this.shot.resolution,occluder:Float32Array|null=null,pigmentLighting:T.Texture|null=null,seedTriangles:Uint32Array|null=null,topology:SourceTopology[]|null=null,transmissionLighting:T.Texture|null=null){
     this.nativeVisibility?.dispose();this.nativeVisibility=null;
+    this.nativeWorldUp.set(0,0,1);
     this.nativeTopology=topology;this.nativeContourCache.clear();this.nativeSourceHeight=resolution[1];
     this.nativeSeedSource=seedTriangles?{data,triangles:seedTriangles,parts:frame.parts}:null;this.nativeSeedRevision++;this.nativeSeedCache.clear();
-    if(!this.sequenceRestore)this.sequenceRestore={camera:this.camera.matrixWorld.clone(),projection:this.camera.projectionMatrix.clone(),aspect:this.aspect,fps:this.shot.fps,time:this.time,roles:new Map(this.roleMap),materials:new Map(this.originalMaterials)};
+    if(!this.sequenceRestore)this.sequenceRestore={camera:this.camera.matrixWorld.clone(),cameraAutoUpdate:this.camera.matrixAutoUpdate,cameraWorldAutoUpdate:this.camera.matrixWorldAutoUpdate,projection:this.camera.projectionMatrix.clone(),aspect:this.aspect,fps:this.shot.fps,time:this.time,roles:new Map(this.roleMap),materials:new Map(this.originalMaterials)};
     this.playing=false;this.mixer?.stopAllAction();if(this.gltf)this.gltf.scene.visible=false;
     for(const o of [...this.sequenceGroup.children]){const mesh=o as T.Mesh;mesh.geometry.dispose();(mesh.material as T.Material).dispose();this.sequenceGroup.remove(mesh);}
     this.scene.add(this.sequenceGroup);this.roleMap.clear();this.originalMaterials.clear();
@@ -902,7 +1010,11 @@ export class PaintEngine {
       this.sequenceGroup.add(mesh);this.roleMap.set(mesh,part.role);this.originalMaterials.set(mesh,mat);
     }
     // Sequence positions and camera use Blender's native Z-up world together.
-    new T.Matrix4().fromArray(frame.camera.matrixWorld).decompose(this.camera.position,this.camera.quaternion,this.camera.scale);this.camera.updateMatrixWorld();
+    // Retain the exported matrix. Decompose/recompose perturbs its rotation;
+    // after world coordinates near 100 are compressed to paint planes near .1,
+    // even that small change can alter depth ordering between whole ribbons.
+    this.camera.matrix.fromArray(frame.camera.matrixWorld).decompose(this.camera.position,this.camera.quaternion,this.camera.scale);
+    this.camera.matrixAutoUpdate=false;this.camera.matrixWorldAutoUpdate=true;this.camera.updateMatrixWorld(true);if(frame.camera.matrixWorldInverse)this.camera.matrixWorldInverse.fromArray(frame.camera.matrixWorldInverse);this.camera.matrixWorldAutoUpdate=false;
     this.camera.projectionMatrix.fromArray(frame.camera.projection);this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     // The original graph compresses source Z independently for Main and
     // Environment, before adding its per-stroke depth variation.
@@ -912,27 +1024,31 @@ export class PaintEngine {
     this.sequenceLighting?.dispose();this.sequenceLighting=lighting;lighting.colorSpace=T.LinearSRGBColorSpace;
     this.sequencePigmentLighting?.dispose();this.sequencePigmentLighting=pigmentLighting;
     this.sequenceTransmissionLighting?.dispose();this.sequenceTransmissionLighting=transmissionLighting;
+    this.transmissionInputs={frame,source:data,occluder};this.updateTransmissionSurface();
     this.pigmentField.set(frame,occluder);this.aspect=resolution[0]/resolution[1];this.camera.aspect=this.aspect;this.resize(this.canvas.width);
     this.shot.fps=fps;this.time=frame.frame/fps;this.controls.enabled=false;this.sourceMode='gltf';this.changedLayers.clear();this.liveSourceDirty=true;this.stateDirty=true;this.requestRender();
   }
   get sequenceActive(){return this.sequenceRestore!==null;}
   assignedSourceSeeds(role:number,density:number,threshold:number,seed:number){
     const source=this.nativeSeedSource;if(!source)return null;const group=role===2?2:1,key=[group,density,threshold,seed].join('/');let cloud=this.nativeSeedCache.get(key);
-    if(!cloud){this.nativeVisibility??=new SourceVisibility(source.data,source.parts,this.camera,this.nativeTopology??[]);source.selection??=sourceCornerSelection(source.data,source.parts,this.camera,this.nativeVisibility);cloud=sourceMeshSeeds(source.data,source.triangles,source.parts,group,density*2**density*2*threshold,seed,this.camera.matrixWorld.elements,this.camera.matrixWorldInverse.elements,this.camera.projectionMatrix.elements,1000000,source.selection);this.nativeSeedCache.set(key,cloud);}
+    if(!cloud){this.nativeVisibility??=new SourceVisibility(source.data,source.parts,this.camera,this.nativeTopology??[]);source.selection??=sourceCornerSelection(source.data,source.parts,this.camera,this.nativeVisibility,source.cornerIds);cloud=sourceMeshSeeds(source.data,source.triangles,source.parts,group,density*2**density*2*threshold,seed,this.camera.matrixWorld.elements,this.camera.matrixWorldInverse.elements,this.camera.projectionMatrix.elements,1000000,source.selection);this.nativeSeedCache.set(key,cloud);}
     return cloud.filter(p=>p.role===role);
   }
   clearSequence(){
     const saved=this.sequenceRestore;if(!saved)return;this.sequenceRestore=null;
     this.nativeVisibility?.dispose();this.nativeVisibility=null;
     this.sequenceTransmissionLighting?.dispose();this.sequenceTransmissionLighting=null;
+    this.transmissionSurface.dispose();this.transmissionInputs=null;this.originalResolveMaterial.uniforms.uTransmissionBVH={value:this.transmissionSurface.empty};this.originalResolveMaterial.uniforms.uUseTransmission={value:0};
     this.nativeSeedSource=null;this.nativeSeedCache.clear();this.nativeSeedRevision++;this.nativeTopology=null;this.nativeContourCache.clear();
     this.sequenceLighting?.dispose();this.sequenceLighting=null;this.sequencePigmentLighting?.dispose();this.sequencePigmentLighting=null;this.pigmentColor=null;this.pigmentField.set({frame:0,geometry:'',lighting:'',parts:[],camera:{matrixWorld:[],projection:[]}},null);
     for(const o of [...this.sequenceGroup.children]){const m=o as T.Mesh;m.geometry.dispose();(m.material as T.Material).dispose();this.sequenceGroup.remove(m);}this.scene.remove(this.sequenceGroup);
+    this.liveOriginalDirty=true;this.liveGeometryDirty=true;this.paintSourceDirty=true;
     this.roleMap=saved.roles;this.originalMaterials=saved.materials;if(this.gltf)this.gltf.scene.visible=true;
-    saved.camera.decompose(this.camera.position,this.camera.quaternion,this.camera.scale);this.camera.updateMatrixWorld();this.camera.projectionMatrix.copy(saved.projection);this.camera.projectionMatrixInverse.copy(saved.projection).invert();
+    saved.camera.decompose(this.camera.position,this.camera.quaternion,this.camera.scale);this.camera.matrix.copy(saved.camera);this.camera.matrixAutoUpdate=saved.cameraAutoUpdate;this.camera.matrixWorldAutoUpdate=saved.cameraWorldAutoUpdate;this.camera.updateMatrixWorld(true);this.camera.projectionMatrix.copy(saved.projection);this.camera.projectionMatrixInverse.copy(saved.projection).invert();
     this.aspect=saved.aspect;this.camera.aspect=this.aspect;this.shot.fps=saved.fps;this.time=saved.time;this.resize(this.canvas.width);this.liveSourceDirty=true;this.stateDirty=true;this.changedLayers.clear();
   }
-  setPigmentOccluders(enabled:boolean){this.pigmentField.enabled=enabled;this.pigmentDirty=true;this.requestRender();}
+  private updateTransmissionSurface(){const input=this.transmissionInputs;if(!input)return;this.transmissionSurface.set(input.frame,input.source,this.camera,input.occluder,this.pigmentField.enabled);this.originalResolveMaterial.uniforms.uTransmissionBVH={value:this.transmissionSurface.uniform??this.transmissionSurface.empty};this.originalResolveMaterial.uniforms.uUseTransmission={value:this.transmissionSurface.uniform?1:0};}
+  setPigmentOccluders(enabled:boolean){this.pigmentField.enabled=enabled;this.updateTransmissionSurface();this.pigmentDirty=true;this.requestRender();}
   selectClip(index: number) {
     this.mixer?.stopAllAction();
     const clip = this.gltf?.animations[index];
@@ -946,6 +1062,9 @@ export class PaintEngine {
   setSource(mode: "plate" | "gltf") {
     this.clearSequence();
     this.sourceMode = mode;
+    this.liveOriginalDirty = true;
+    this.liveGeometryDirty = true;
+    this.paintSourceDirty = true;
     this.guideVersion++;
     if (mode === "plate") this.layerBounds = new Map(this.plateBounds);
     this.controls.enabled = mode === "gltf";
@@ -954,27 +1073,50 @@ export class PaintEngine {
     this.stateDirty = true;
     this.requestRender();
   }
+  /** Mark actual authoring changes independently from display-mode switches. */
+  invalidateLiveScene(geometryChanged = true, cameraChanged = true) {
+    this.liveSourceDirty = true; this.paintSourceDirty = true;
+    if(geometryChanged)this.liveGeometryDirty = true;
+    if(geometryChanged || cameraChanged){this.liveOriginalDirty = true;this.stateDirty = true;this.changedLayers.clear();}
+    this.requestRender();
+  }
+  setPaintTime(time: number, fps: number) {
+    const previous = Math.floor(this.time * this.shot.fps);
+    this.time = time; this.shot.fps = fps;
+    if (previous === Math.floor(time * fps)) return;
+    const allDirty = this.stateDirty && this.changedLayers.size===0;
+    for (const [name, settings] of this.settings) if (flag(settings, 'Random Seed Per Frame')) {
+      if(!allDirty)this.changedLayers.add(name); this.stateDirty = true;
+    }
+    if (this.stateDirty) this.requestRender();
+  }
   setMode(mode: "paint" | "source") {
+    if (mode === this.renderMode) return;
     this.renderMode = mode;
-    this.stateDirty = true;
+    // Both views share the same evaluated pose and paint inputs.
     this.requestRender();
   }
   updateLayer(name:string,settings:Settings){
     const previous=this.settings.get(name);if(JSON.stringify(previous)===JSON.stringify(settings))return;
+    const allDirty=this.stateDirty&&this.changedLayers.size===0;
+    const sourceChanged=flag(previous??{},'Original Demo')!==flag(settings,'Original Demo');
+    if(sourceChanged){this.paintSourceDirty=true;this.liveOriginalDirty=true;}
     const drawOnly=new Set(["Bump Strength","Canvas Strength","Canvas Scale","Hue Vairation","Saturation Variation","Value Variation"]);
     const changed=Object.keys(settings).filter(k=>JSON.stringify(previous?.[k])!==JSON.stringify(settings[k]));
     this.settings.set(name,structuredClone(settings));
+    if(!this.renderQuality&&changed.every(k=>k==='Render Density'))return;
     if(previous&&changed.every(k=>drawOnly.has(k))){for(const layer of [...this.layers,...this.fills.flat()])if(layer.description.name===name)layer.updateAppearance(settings);}
-    else{this.changedLayers.add(name);this.stateDirty=true;}
+    else{if(sourceChanged)this.changedLayers.clear();else if(!allDirty)this.changedLayers.add(name);this.stateDirty=true;}
     this.requestRender();
   }
   hiddenLayers = new Set<string>();
   setLayerVisible(name: string, visible: boolean) {
+    const allDirty=this.stateDirty&&this.changedLayers.size===0;
     if (visible) this.hiddenLayers.delete(name);
     else this.hiddenLayers.add(name);
     for (const layer of [...this.layers, ...this.fills.flat()])
       if (layer.description.name === name) layer.mesh.visible = visible;
-    this.changedLayers.add(name);
+    if(!allDirty)this.changedLayers.add(name);
     this.stateDirty = true;
     this.requestRender();
   }
@@ -990,6 +1132,7 @@ export class PaintEngine {
   }
   resize(width: number) {
     const height = Math.round(width / this.aspect);
+    if(this.canvas.width===width&&this.canvas.height===height)return;
     this.renderer.setSize(width, height, false);
     for (const t of [
       this.colorTarget,
@@ -1005,7 +1148,7 @@ export class PaintEngine {
       1 / width,
       1 / height,
     );
-    if(this.sourceMode!=="plate"||!this.ready)this.stateDirty = true;
+    if(this.sourceMode!=="plate"||!this.ready){this.stateDirty = true;this.changedLayers.clear();}
     this.liveSourceDirty = true;
     this.requestRender();
   }
@@ -1015,7 +1158,36 @@ export class PaintEngine {
     this.renderer.setRenderTarget(target);
     this.renderer.render(this.quadScene, this.screenCamera);
   }
+  private prepareLiveOriginal() {
+    if(!this.liveOriginalDirty)return;
+    this.onPreparationProgress?.(.15);
+    // Source-derived seeds, contours and compressed depths all belong to this
+    // camera/pose. A pending slider edit must not retain another layer's frame.
+    this.stateDirty=true;this.changedLayers.clear();
+    this.scene.updateMatrixWorld(true);
+    const source=this.liveGeometryDirty||!this.liveGeometrySource?livePaintSource(this.roleMap):this.liveGeometrySource;
+    this.liveGeometrySource=source;this.liveGeometryDirty=false;
+    this.onPreparationProgress?.(.3);
+    this.nativeWorldUp.set(0,1,0);
+    this.nativeVisibility?.dispose();this.nativeVisibility=null;
+    this.nativeSeedSource={data:source.data,triangles:source.triangles,parts:source.parts,cornerIds:source.cornerIds};this.nativeTopology=source.topology;
+    this.nativeSeedRevision++;this.nativeSeedCache.clear();this.nativeContourCache.clear();
+    this.nativeSourceHeight=this.shot.resolution[1];
+    const ranges=new Map<number,[number,number]>(),p=new T.Vector3();
+    for(const part of source.parts){const group=part.role===2?2:1,r=ranges.get(group)??[Infinity,-Infinity];
+      for(let i=part.offset*6;i<(part.offset+part.vertices)*6;i+=6){p.fromArray(source.data,i).applyMatrix4(this.camera.matrixWorldInverse);const z=-p.z;if(z>0){r[0]=Math.min(r[0],z);r[1]=Math.max(r[1],z);}}
+      ranges.set(group,r);
+    }
+    this.nativeDepthRanges.clear();for(const id of [1,2,3,4]){const r=ranges.get(id===2?2:1);if(r&&Number.isFinite(r[0]))this.nativeDepthRanges.set(id,r);}
+    const frame:SequenceFrame={frame:0,geometry:'',lighting:'',parts:source.parts,camera:{matrixWorld:this.camera.matrixWorld.toArray(),projection:this.camera.projectionMatrix.toArray()}};
+    this.transmissionInputs={frame,source:source.data,occluder:null};this.updateTransmissionSurface();
+    this.liveOriginalDirty=false;
+    this.onPreparationProgress?.(.35);
+  }
   private renderSource() {
+    for(const _ of this.renderSourceSteps()){}
+  }
+  private *renderSourceSteps():Generator<void> {
     if (this.sourceMode === "plate") {
       this.sourceColor = this.plateColor;
       this.labels = this.plateLabels;
@@ -1023,9 +1195,20 @@ export class PaintEngine {
       this.pigmentColor=this.sourceColor;
       return;
     }
-    if (!this.liveSourceDirty) return;
-    if(!this.sequenceLighting){this.renderer.setRenderTarget(this.colorTarget);this.renderer.render(this.scene, this.camera);}
+    if (this.liveSourceDirty) {
+      if(!this.sequenceLighting){this.renderer.setRenderTarget(this.colorTarget);this.renderer.render(this.scene, this.camera);yield;}
+      this.sourceColor = this.sequenceLighting??this.colorTarget.texture;
+      this.pigmentDirty = true;
+      this.liveSourceDirty = false;
+      this.paintSourceDirty = true;
+    }
+    // Source never needs label/normal/depth passes, contours, or CPU skinning.
+    if (this.renderMode === 'source' || !this.paintSourceDirty) return;
+    if(!this.sequenceActive&&[...this.settings.values()].some(s=>flag(s,'Original Demo')))this.prepareLiveOriginal();
     const background = this.scene.background;
+    const shadowUpdates=this.renderer.shadowMap.autoUpdate;
+    this.renderer.shadowMap.autoUpdate=false;
+    try{
     this.scene.background = new T.Color(0, 0, 0);
     for (const [mesh, role] of this.roleMap) {
       const partition=Number(mesh.userData.paintPartition??0),key=role+partition*256;let m = this.labelMaterials.get(key);
@@ -1040,12 +1223,17 @@ export class PaintEngine {
     }
     this.renderer.setRenderTarget(this.labelTarget);
     this.renderer.render(this.scene, this.camera);
+    yield;
     for (const [mesh] of this.roleMap) mesh.material = this.normalMaterial;
     this.renderer.setRenderTarget(this.normalTarget);
     this.renderer.render(this.scene, this.camera);
-    if(this.sequenceActive){for(const mesh of this.roleMap.keys())mesh.material=this.sourceDepthMaterial;this.renderer.setRenderTarget(this.sourceDepthTarget);this.renderer.render(this.scene,this.camera);}
+    yield;
+    if(this.sequenceActive||[...this.settings.values()].some(s=>flag(s,'Original Demo'))){for(const mesh of this.roleMap.keys())mesh.material=this.sourceDepthMaterial;this.renderer.setRenderTarget(this.sourceDepthTarget);this.renderer.render(this.scene,this.camera);yield;}
+    }finally{
     for (const [mesh, m] of this.originalMaterials) mesh.material = m;
     this.scene.background = background;
+    this.renderer.shadowMap.autoUpdate=shadowUpdates;
+    }
     // Conservative projected mesh bounds include animation/deformation and orbit.
     const box = new T.Box3(),
       p = new T.Vector3();
@@ -1085,24 +1273,21 @@ export class PaintEngine {
         Math.min(1, y1),
       ]);
     }
-    if(![...this.settings.values()].some(s=>flag(s,'Original Demo')))this.surfaces.updateLive(this.roleMap,this.camera,this.aspect);
+    if(this.renderMode==='paint'&&![...this.settings.values()].some(s=>flag(s,'Original Demo')))this.surfaces.updateLive(this.roleMap,this.camera,this.aspect);
     this.sourceColor = this.sequenceLighting??this.colorTarget.texture;
     this.pigmentDirty=true;
     this.labels = this.labelTarget.texture;
     this.normals = this.normalTarget.texture;
-    this.liveSourceDirty = false;
+    this.paintSourceDirty = false;
+    this.onPreparationProgress?.(.4);
     this.guideVersion++;
   }
-  render(drawOutput=true) {
-    if (!this.ready||this.renderer.getContext().isContextLost()) return;
-    if(drawOutput&&!this.exporting&&this.renderMode==='paint'&&[...this.settings.values()].some(s=>flag(s,'Original Demo'))){this.renderPreviewSample();return;}
-    const start = performance.now();
-    this.renderSource();
+  private preparePigment(){
     if(this.pigmentDirty){this.pigmentColor=this.sequencePigmentLighting||this.sequenceTransmissionLighting?(this.pigmentField.enabled&&this.sequencePigmentLighting?this.sequencePigmentLighting:this.sequenceTransmissionLighting??this.sourceColor):this.pigmentField.render(this.renderer,this.camera,this.sourceColor!,this.roleMap.keys(),(source,target)=>{this.copyMaterial.uniforms.uImage.value=source;this.pass(this.copyMaterial,target);});for(const layer of [...this.layers,...this.fills.flat()])layer.uniforms.uColor.value=this.pigmentColor;this.pigmentDirty=false;}
-    if (this.stateDirty && this.renderMode === "paint") {
-      const t = performance.now();
+  }
+  private prepareGuides(){
       if([...this.settings.values()].some(s=>flag(s,'Original Demo'))){for(const layer of [1,2]){const topology=this.nativeTopology?.find(t=>t.layer===layer),flow=this.originalFlows[layer-1];if(topology&&this.nativeSeedSource){let samples=this.nativeContourCache.get(layer);if(!samples){this.nativeVisibility??=new SourceVisibility(this.nativeSeedSource.data,this.nativeSeedSource.parts,this.camera,this.nativeTopology??[]);samples=meshContourSamples(topology,this.nativeSeedSource.data,this.camera,this.aspect,this.nativeSourceHeight,1,this.nativeVisibility);this.nativeContourCache.set(layer,samples);}flow.updateSamples(samples,this.aspect,2770,this.nativeSeedRevision,(m,t)=>this.pass(m,t));}else flow.update(this.labels!,this.normals!,this.aspect,1024,this.guideVersion,(m,t)=>this.pass(m,t),1);}}
-      this.flow.update(
+      if(![...this.settings.values()].some(s=>flag(s,'Original Demo')))this.flow.update(
         this.labels!,
         this.normals!,
         this.aspect,
@@ -1114,6 +1299,94 @@ export class PaintEngine {
         this.guideVersion,
         (m, t) => this.pass(m, t),
       );
+  }
+  /** Worker-only preview preparation. Bound in-flight GPU work to one pass,
+   * so abandoning paint does not leave a long queue ahead of Source rendering. */
+  async prepareInteractivePaint(){
+    if(!this.ready)return;
+    const settle=async()=>{await waitForGpu(this.renderer.getContext() as WebGL2RenderingContext);await this.yieldInteractivePreview();this.checkPreviewCancellation();};
+    for(const _ of this.renderSourceSteps())await settle();
+    this.preparePigment();await settle();
+    if(!this.stateDirty)return;
+    this.prepareGuides();this.onPreparationProgress?.(.55);await settle();
+    for(let i=0;i<this.layers.length;i++){
+      const layer=this.layers[i];
+      if(this.hiddenLayers.has(layer.description.name))continue;
+      if(this.changedLayers.size&&!this.changedLayers.has(layer.description.name))continue;
+      for(const _ of layer.updateSteps(this.settings.get(layer.description.name)!))await settle();
+      this.paintScene.add(layer.mesh);
+      for(const pass of this.fills)pass[i].clear();
+      this.onPreparationProgress?.(.6+.3*(i+1)/this.layers.length);
+    }
+    this.renderer.setClearColor(0,1);
+    this.stateDirty=false;this.changedLayers.clear();
+  }
+  /** A bounded preview queue lets the editor submit Source frames between
+   * small paint tiles. Stroke geometry stays at full authoring precision. */
+  async renderInteractivePreview(width:number){
+    // Lighting is an underpainting texture. Keep it bounded during editing;
+    // explicit exports still render all source buffers at their full size.
+    this.checkPreviewCancellation();
+    const sourceWidth=Math.min(960,width),sourceHeight=Math.round(sourceWidth/this.aspect);
+    const reuse=this.interactiveWinnerValid&&!this.stateDirty&&!this.liveSourceDirty&&!this.paintSourceDirty&&this.originalWinnerTarget.width===width&&this.originalWinnerTarget.height===Math.round(width/this.aspect);
+    if(!reuse)this.interactiveWinnerValid=false;
+    if(this.colorTarget.width!==sourceWidth||this.colorTarget.height!==sourceHeight)this.resize(sourceWidth);
+    else this.renderer.setSize(sourceWidth,sourceHeight,false);
+    await this.prepareInteractivePaint();
+    const height=Math.round(width/this.aspect);
+    this.renderer.setSize(width,height,false);
+    this.paintTarget.setSize(width,height);this.originalWinnerTarget.setSize(width,height);
+    (this.postMaterial.uniforms.uPixel.value as T.Vector2).set(1/width,1/height);
+    const native=this.layers.some(layer=>flag(this.settings.get(layer.description.name)??{},'Original Demo'));
+    if(!this.previewFilm.length||this.previewFilm[0].width!==width||this.previewFilm[0].height!==height||this.previewFilm[0].texture.type!==(native?T.FloatType:T.HalfFloatType)){
+    this.previewFilm.forEach(target=>target.dispose());this.previewFilm=accumulationTargets(width,height,native);
+    }
+    const rows=Math.max(16,Math.floor(131072/width));
+    const targets=[this.paintTarget,this.originalWinnerTarget,...this.previewFilm];
+    try{
+      this.reuseInteractiveWinner=reuse;
+      this.renderer.setScissorTest(true);
+      for(let y=0;y<height;y+=rows){
+        const count=Math.min(rows,height-y),from=Math.max(0,y-4),to=Math.min(height,y+count+4);
+        for(const target of targets){target.scissorTest=true;target.scissor.set(0,target===this.paintTarget||target===this.originalWinnerTarget?from:y,width,target===this.paintTarget||target===this.originalWinnerTarget?to-from:count);}
+        this.renderer.setScissor(0,y,width,count);
+        this.previewSampleCount=0;
+        this.render();
+        await waitForGpu(this.renderer.getContext() as WebGL2RenderingContext);
+        this.onPreparationProgress?.(.95+.04*(y+count)/height);
+        await this.yieldInteractivePreview();
+        this.checkPreviewCancellation();
+      }
+      this.interactiveWinnerValid=native;
+    }finally{
+      this.reuseInteractiveWinner=false;
+      for(const target of targets)target.scissorTest=false;
+      this.renderer.setScissorTest(false);
+    }
+  }
+  private checkPreviewCancellation(){
+    if(this.previewCancelled?.())throw new DOMException('Paint update superseded','AbortError');
+  }
+  private async yieldInteractivePreview(){
+    if(this.previewYieldDelay>0)await new Promise<void>(resolve=>setTimeout(resolve,this.previewYieldDelay));
+    else await yieldTask();
+  }
+  renderInteractivePost(){
+    this.checkPreviewCancellation();
+    const native=this.layers.some(layer=>flag(this.settings.get(layer.description.name)??{},'Original Demo'));
+    this.postMaterial.uniforms.uImage.value=native?(this.previewFilm[0]?.texture??this.paintTarget.texture):this.paintTarget.texture;
+    this.pass(this.postMaterial,null);
+    this.postMaterial.uniforms.uImage.value=this.paintTarget.texture;
+  }
+  render(drawOutput=true) {
+    if (!this.ready||this.renderer.getContext().isContextLost()) return;
+    if(drawOutput&&!this.exporting&&this.renderMode==='paint'&&[...this.settings.values()].some(s=>flag(s,'Original Demo'))){this.renderPreviewSample();return;}
+    const start = performance.now();
+    this.renderSource();
+    this.preparePigment();
+    if (this.stateDirty && this.renderMode === "paint") {
+      const t = performance.now();
+      this.prepareGuides();
       // Coverage is measured within each layer. Background alpha must never
       // convince a character's gap detector that its hand/leg is already painted.
       for (let i = 0; i < this.layers.length; i++) {
@@ -1125,6 +1398,7 @@ export class PaintEngine {
         )
           continue;
         layer.update(this.settings.get(layer.description.name)!);
+        this.onPreparationProgress?.(.6+.3*(i+1)/this.layers.length);
         this.paintScene.add(layer.mesh);
         const references:StrokeLayer[]=[layer];
         for(let passIndex=0;passIndex<this.fills.length;passIndex++){
@@ -1153,7 +1427,7 @@ export class PaintEngine {
       this.renderer.clearDepth();
       const original=this.layers.some(l=>flag(this.settings.get(l.description.name)??{},'Original Demo'));
       const pigmentMaterials=original?this.layers.map(l=>l.mesh.material):[];
-      if(original){
+      if(original&&!this.reuseInteractiveWinner){
         this.renderer.setRenderTarget(this.originalWinnerTarget);this.renderer.clear(true,true,true);
         try{for(const layer of this.layers)layer.mesh.material=layer.depthMaterial;this.renderOriginalBatches();}
         finally{this.layers.forEach((layer,i)=>{layer.mesh.material=pigmentMaterials[i];});this.renderer.setRenderTarget(this.paintTarget);}
@@ -1175,6 +1449,7 @@ export class PaintEngine {
     }
     if(drawOutput)this.pass(this.postMaterial, null);
     this.lastMs = performance.now() - start;
+    this.onPreparationProgress?.(.95);
     this.dirty = false;
     for (const fn of this.frameListeners) fn();
   }
@@ -1183,11 +1458,11 @@ export class PaintEngine {
     this.dirty = true;
   }
   private renderPreviewSample(){
-    if(!this.previewFilm.length||this.previewFilm[0].width!==this.canvas.width||this.previewFilm[0].height!==this.canvas.height){this.previewFilm.forEach(t=>t.dispose());this.previewFilm=accumulationTargets(this.canvas.width,this.canvas.height);this.previewSampleCount=0;}
+    if(!this.previewFilm.length||this.previewFilm[0].width!==this.canvas.width||this.previewFilm[0].height!==this.canvas.height){this.previewFilm.forEach(t=>t.dispose());this.previewFilm=accumulationTargets(this.canvas.width,this.canvas.height,true);this.previewSampleCount=0;}
     const index=this.previewSampleCount;
-    if(index<this.previewSampleLimit){const sample=this.previewOffsets[index];this.jitter.set(sample.x*2/this.canvas.width,sample.y*2/this.canvas.height);for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=index;this.previewSampleCount++;this.render(false);
-      const blend=this.previewBlend;blend.uniforms.uFilmOffset.value.copy(sample);blend.uniforms.uCurrent.value=this.paintTarget.texture;blend.uniforms.uPrevious.value=this.previewFilm[1-index%2].texture;blend.uniforms.uWeight.value=1/(index+1);this.pass(blend,this.previewFilm[index%2]);
-      this.jitter.set(0,0);for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=0;
+    if(index<this.previewSampleLimit){const sample=this.previewOffsets[index];this.jitter.set(sample.x*2/this.canvas.width,sample.y*2/this.canvas.height);for(const layer of [...this.layers,...this.fills.flat()]){layer.mesh.material.uniforms.uAlphaSample.value=index;layer.mesh.material.uniforms.uAlphaOffset.value=blenderTransparencySample(index);}this.previewSampleCount++;this.render(false);
+      const blend=this.previewBlend;blend.uniforms.uNativeFilm.value=1;blend.uniforms.uFilmOffset.value.copy(sample);blend.uniforms.uCurrent.value=this.paintTarget.texture;blend.uniforms.uPrevious.value=this.previewFilm[1-index%2].texture;blend.uniforms.uWeight.value=1/(index+1);this.pass(blend,this.previewFilm[index%2]);
+      this.jitter.set(0,0);for(const layer of [...this.layers,...this.fills.flat()]){layer.mesh.material.uniforms.uAlphaSample.value=0;layer.mesh.material.uniforms.uAlphaOffset.value=blenderTransparencySample(0);}
     }
     this.postMaterial.uniforms.uImage.value=this.previewFilm[(this.previewSampleCount-1)%2].texture;this.pass(this.postMaterial,null);this.postMaterial.uniforms.uImage.value=this.paintTarget.texture;
   }
@@ -1214,6 +1489,7 @@ export class PaintEngine {
       this.time += delta;
       this.mixer?.update(delta);
       if (this.sourceMode === "gltf") {
+        this.liveOriginalDirty = true;this.liveGeometryDirty = true;
         this.liveSourceDirty = true;
         this.stateDirty = true;
         this.dirty = true;
@@ -1249,7 +1525,7 @@ export class PaintEngine {
   async exportRgba(width:number,sampleCount=16,restorePreview=false,onSample?:(done:number,total:number)=>void){return this.exportFrame(width,sampleCount,restorePreview,onSample,'rgba');}
   private async exportFrame(width:number,sampleCount:number,restorePreview:boolean,onSample:((done:number,total:number)=>void)|undefined,format:'png'|'rgba') {
     if(this.exporting)throw new Error('A frame export is already running.');this.exporting=true;
-    const oldMode=this.renderMode;this.renderMode='paint';if(oldMode!=='paint')this.stateDirty=true;
+    const oldMode=this.renderMode;this.renderMode='paint';
     const old = this.canvas.width,
       quality = this.renderQuality;
     let accumulation:T.WebGLRenderTarget[]=[];const blend=accumulationMaterial();
@@ -1257,11 +1533,11 @@ export class PaintEngine {
       if(!quality){this.stateDirty=true;this.changedLayers.clear();}this.renderQuality = true;
       this.paintTarget.dispose();this.paintTarget.samples=0;
       this.resize(width);
-      accumulation=accumulationTargets(width,this.canvas.height);
+      const native=this.layers.some(l=>flag(this.settings.get(l.description.name)??{},'Original Demo'));blend.uniforms.uNativeFilm.value=native?1:0;accumulation=accumulationTargets(width,this.canvas.height,native);
       const samples=subpixelSamples(sampleCount);
       for(let i=0;i<samples.length;i++){
         await yieldTask();this.jitter.set(samples[i].x*2/width,samples[i].y*2/this.canvas.height);blend.uniforms.uFilmOffset.value.copy(samples[i]);
-        for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=i;this.render(false);blend.uniforms.uCurrent.value=this.paintTarget.texture;blend.uniforms.uPrevious.value=accumulation[1-i%2].texture;blend.uniforms.uWeight.value=1/(i+1);this.pass(blend,accumulation[i%2]);await waitForGpu(this.renderer.getContext() as WebGL2RenderingContext);onSample?.(i+1,samples.length);
+        for(const layer of [...this.layers,...this.fills.flat()]){layer.mesh.material.uniforms.uAlphaSample.value=i;layer.mesh.material.uniforms.uAlphaOffset.value=blenderTransparencySample(i);}this.render(false);blend.uniforms.uCurrent.value=this.paintTarget.texture;blend.uniforms.uPrevious.value=accumulation[1-i%2].texture;blend.uniforms.uWeight.value=1/(i+1);this.pass(blend,accumulation[i%2]);await waitForGpu(this.renderer.getContext() as WebGL2RenderingContext);onSample?.(i+1,samples.length);
       }
       this.postMaterial.uniforms.uImage.value=accumulation[(samples.length-1)%2].texture;this.pass(this.postMaterial,null);
       if(this.renderer.getContext().isContextLost())throw new Error("The graphics context was lost during export. Reload and retry at a smaller preview size.");
@@ -1273,7 +1549,7 @@ export class PaintEngine {
         ),
       );
     } finally {
-      for(const layer of [...this.layers,...this.fills.flat()])layer.mesh.material.uniforms.uAlphaSample.value=0;this.jitter.set(0,0);this.postMaterial.uniforms.uImage.value=this.paintTarget.texture;
+      for(const layer of [...this.layers,...this.fills.flat()]){layer.mesh.material.uniforms.uAlphaSample.value=0;layer.mesh.material.uniforms.uAlphaOffset.value=blenderTransparencySample(0);}this.jitter.set(0,0);this.postMaterial.uniforms.uImage.value=this.paintTarget.texture;
       accumulation.forEach(t=>t.dispose());blend.dispose();
       this.renderMode=oldMode;
       if(restorePreview){if(!quality){this.stateDirty=true;this.changedLayers.clear();}this.renderQuality=quality;this.paintTarget.dispose();this.paintTarget.samples=Math.min(4,this.renderer.capabilities.maxSamples);this.resize(old);this.render();}
@@ -1281,8 +1557,9 @@ export class PaintEngine {
     }
   }
   dispose() {
+    this.previewCopy.dispose();
     this.previewFilm.forEach(t=>t.dispose());this.previewBlend.dispose();
-    this.clearSequence();this.pigmentField.dispose();
+    this.clearSequence();this.pigmentField.dispose();this.transmissionSurface.dispose();this.transmissionSurface.empty.dispose();
     cancelAnimationFrame(this.frameHandle);
     this.layers.forEach((l) => l.dispose());
     this.fills.flat().forEach((l) => l.dispose());
