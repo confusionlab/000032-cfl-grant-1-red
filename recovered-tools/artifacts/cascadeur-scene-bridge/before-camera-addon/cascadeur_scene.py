@@ -1,0 +1,306 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Cascadeur command; installed beside the existing bridge, never replaces it."""
+import json
+import copy
+from pathlib import Path
+import shutil
+import struct
+import time
+import zipfile
+
+import csc
+
+
+def command_name():
+    return 'External commands.Blender Scene Bridge'
+
+
+def _metadata(folder):
+    path = Path(folder) / 'scene.json'
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def _write(folder, data):
+    path = Path(folder) / 'scene.json'
+    temporary = path.with_suffix('.json.tmp')
+    temporary.write_text(json.dumps(data, indent=2))
+    temporary.replace(path)
+
+
+def _target(working, create=False):
+    manager = csc.app.get_application().get_scene_manager()
+    working = Path(working)
+    target = next((s for s in manager.scenes() if s.get_path_name() and
+                   Path(s.get_path_name()).resolve() == working.resolve()), None)
+    if target is None:
+        if not working.is_file() and not create:
+            raise ValueError('Export this Blender scene once before opening or importing it.')
+        if working.is_file():
+            app = csc.app.get_application()
+            app.get_data_source_manager().load_scene(str(working))
+            target = next((s for s in manager.scenes() if s.get_path_name() and
+                           Path(s.get_path_name()).resolve() == working.resolve()), None)
+            if target is None:
+                raise RuntimeError('Cascadeur did not open its saved scene.')
+        else:
+            target = manager.create_application_scene()
+    manager.set_current_scene(target)
+    return target
+
+
+def _loader(target):
+    return csc.app.get_application().get_tools_manager().get_tool('FbxSceneLoader').get_fbx_loader(target)
+
+
+def _save(target, path):
+    target.save(str(path))
+    if not Path(path).is_file() or not Path(path).stat().st_size:
+        raise RuntimeError('Cascadeur did not save its scene file.')
+
+
+def _seed_settings(source, output, fps):
+    """Set FPS in a generated EMPTY project, preserving native ZIP payloads.
+
+    The Python API has no FPS setter. Cascadeur uses ZIP method 93 (Zstandard),
+    unsupported by its Python 3.11 zipfile. Copy compressed payloads verbatim;
+    replace only the empty project's settings with an ordinary stored entry.
+    No artist-owned project is ever rewritten by this helper.
+    """
+    settings = {
+        'Header': {'Type': 'SceneSettings', 'Format': 'TEXT', 'FileVersion': '1.0.0'},
+        'Data': {'FPS': fps, 'Gravity': 980.0, 'UnitLength': 'cm', 'FirstFrame': 0,
+                 'ShowIntrenalFrames': False, 'Environment': '',
+                 'LightDirection': {'x': .7, 'y': -1., 'z': -.8},
+                 'LightColor': {'x': .9, 'y': .9, 'z': .9}, 'LightIntensity': 100000.},
+    }
+    with zipfile.ZipFile(source) as original, open(source, 'rb') as raw, zipfile.ZipFile(output, 'w') as result:
+        for entry in original.infolist():
+            if entry.filename == 'scene/scene_settings.json':
+                result.writestr(entry.filename, json.dumps(settings), compress_type=zipfile.ZIP_STORED)
+                continue
+            raw.seek(entry.header_offset)
+            header = raw.read(30)
+            if header[:4] != b'PK\x03\x04':
+                raise ValueError('Invalid generated Cascadeur project archive')
+            name_size, extra_size = struct.unpack_from('<HH', header, 26)
+            raw.seek(name_size + extra_size, 1)
+            cloned = copy.copy(entry)
+            cloned.flag_bits &= ~8  # sizes and CRC are already known
+            cloned.header_offset = result.fp.tell()
+            result.fp.write(cloned.FileHeader(False))
+            remaining = entry.compress_size
+            while remaining:
+                chunk = raw.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise ValueError('Truncated generated Cascadeur project archive')
+                result.fp.write(chunk)
+                remaining -= len(chunk)
+            result.filelist.append(cloned)
+            result.NameToInfo[cloned.filename] = cloned
+            result.start_dir = result.fp.tell()
+            result._didModify = True
+
+
+def _new_target(request):
+    manager = csc.app.get_application().get_scene_manager()
+    temporary = manager.create_application_scene()
+    manager.set_current_scene(temporary)
+    transfer = Path(request['transfer'])
+    seed = transfer / 'empty.casc'
+    prepared = transfer / 'scene-settings.casc'
+    _save(temporary, seed)
+    _seed_settings(seed, prepared, request['fps'])
+    manager.remove_application_scene(temporary)
+    target = _target(prepared)
+    if abs(target.gravity_per_frame() - 980.0 / request['fps'] ** 2) > 1e-3:
+        raise RuntimeError('Cascadeur did not apply the Blender shot frame rate.')
+    return target
+
+
+def _focus(target):
+    import numpy as np
+    scene = target.domain_scene()
+    bv = scene.behaviour_viewer()
+    dv = scene.data_viewer()
+    points = []
+    for joint in bv.get_behaviours('Joint'):
+        obj = bv.get_behaviour_owner(joint)
+        transform = bv.get_behaviour_by_name(obj, 'Transform')
+        points.append(dv.get_data_value(bv.get_behaviour_data(transform, 'global_position'), scene.get_current_frame()))
+    csc.app.get_application().get_action_manager().call_action('VisualizerStateController.AllModes.AutoPosing mode')
+    viewport = target.active_viewport().domain_viewport()
+    viewport.set_mode_visualizers(csc.view.ViewportMode.AutoPosing)
+    if points:
+        center = (np.min(points, axis=0) + np.max(points, axis=0)) * .5
+        viewport.camera().set_target(np.asarray(center, dtype=np.float32))
+        viewport.camera().zoom_to_points(points)
+        viewport.set_camera_struct(viewport.camera_struct())
+
+
+def _template(info):
+    root = Path(__file__).resolve().parents[4] / 'autorig_templates'
+    filename = 'Mixamo_Namespace_Template_New.qrigcasc' if 'mixamorig:Hips' in info['bones'] else 'Mixamo_No_Namespace_Template_New.qrigcasc'
+    data = json.loads((root / filename).read_text())
+    required = set()
+    for document in data['Document']:
+        for section in document.get('Sections', []):
+            for entry in section.get('Names', []):
+                name = entry.get('Joint name')
+                if name:
+                    if 'weapon' not in entry.get('Bone name', '').lower():
+                        required.add(name)
+                    entry['Joint name'] = info['prefix'] + name.replace(':', '_')
+                if 'Joint path' in entry:
+                    entry['Joint path'] = [info['prefix'] + n.replace(':', '_') for n in entry['Joint path']]
+    missing = required - set(info['bones'])
+    if missing:
+        raise ValueError(info['name'] + ': automatic rigging needs a Mixamo skeleton. Missing ' + ', '.join(sorted(missing)[:6]))
+    return json.dumps(data)
+
+
+def _counts(scene):
+    viewer = scene.behaviour_viewer()
+    return {name: len(viewer.get_behaviours(name)) for name in ('Point', 'AutoPosingLink', 'RigInfo')}
+
+
+def _create_rigs(scene, target, infos, templates, progress):
+    import rig_mode.on as rig_on
+    import rig_mode.off as rig_off
+    from rig_gen.add_support_info import create_rig_info
+    mv = scene.model_viewer()
+    bv = scene.behaviour_viewer()
+    joints = [bv.get_behaviour_owner(b) for b in bv.get_behaviours('Joint')]
+    # Establish disjoint ownership before entering rig mode. Otherwise Cascadeur
+    # treats both humanoids as one character and the second quick-rig replaces the first.
+    def create(model, update, updater):
+        for info in infos:
+            owned = [joint for joint in joints if mv.get_object_name(joint).startswith(info['prefix'])]
+            expected = {info['prefix'] + name.replace(':', '_') for name in info['bones']}
+            if not expected.issubset({mv.get_object_name(joint) for joint in owned}):
+                raise ValueError('FBX joint names did not survive import for ' + info['name'])
+            owner = update.root().create_object(info['prefix'] + 'Rig info').object_id()
+            rig_info = create_rig_info(model, owner, '', '')
+            model.behaviour_editor().set_behaviour_model_objects_to_range(rig_info, 'related_joints', owned)
+    scene.modify('Separate Blender character rigs', create)
+    for info, template in zip(infos, templates):
+        progress('Creating AutoPosing for ' + info['name'] + '…')
+        bv = scene.behaviour_viewer()
+        owner = next(bv.get_behaviour_owner(b) for b in bv.get_behaviours('RigInfo')
+                     if any(mv.get_object_name(j).startswith(info['prefix'])
+                            for j in bv.get_behaviour_objects_range(b, 'related_joints')))
+        def select(model, update, updater, session):
+            session.take_selector().select({owner}, owner)
+        scene.modify_with_session('Select Blender character', select)
+        rig_on.run_raw(scene, [0.0, .5, 0.0])
+        editor = csc.app.get_application().get_tools_manager().get_tool('RiggingToolWindowTool').editor(target)
+        editor.set_is_create_autoposing(True)
+        editor.create_from_qrt_by_content(template)
+        rig_off.run(scene, True, change_view_mode=True)
+
+
+def export_scene(request, progress):
+    # Preflight every template before opening/modifying a Cascadeur scene.
+    templates = [_template(info) for info in request['characters']]
+    folder = Path(request['folder'])
+    working = Path(request['working_file'])
+    metadata = _metadata(folder)
+    existing = working.is_file()
+    if metadata and abs(metadata['fps'] - request['fps']) > 1e-5:
+        raise ValueError('The shot FPS changed. Archive its generated scene folder and export a fresh setup.')
+    if metadata and metadata['characters'] != request['characters']:
+        # Action labels can change without changing the skeleton.
+        identity = lambda items: [(c['name'], c['prefix'], c['bones']) for c in items]
+        if identity(metadata['characters']) != identity(request['characters']):
+            raise ValueError('The shot character roster or skeleton changed. Archive its scene folder before exporting a new setup.')
+    target = _target(working) if existing else _new_target(request)
+    scene = target.domain_scene()
+    loader = _loader(target)
+    if existing:
+        # Save in-app edits before overriding animation; retain the exact previous project.
+        _save(target, working)
+        backup = folder / 'Backups'
+        backup.mkdir(exist_ok=True)
+        stamp = str(time.time_ns())
+        shutil.copy2(working, backup / (working.stem + '-' + stamp + '.casc'))
+        if metadata:
+            (backup / (stamp + '-scene.json')).write_text(json.dumps(metadata, indent=2))
+    pending = dict(request, pending=True)
+    _write(folder, pending)
+    if not existing:
+        progress('Importing ' + request['scene_name'] + ' characters…')
+        loader.import_model(str(Path(request['transfer']) / 'rest.fbx'))
+        _create_rigs(scene, target, request['characters'], templates, progress)
+    counts = _counts(scene)
+    if not all(counts.values()) or counts['RigInfo'] < len(request['characters']):
+        raise RuntimeError('Cascadeur did not create a complete control rig for every character: ' + str(counts))
+    mv = scene.model_viewer()
+    bv = scene.behaviour_viewer()
+    joint_names = {mv.get_object_name(bv.get_behaviour_owner(b)) for b in bv.get_behaviours('Joint')}
+    expected_joints = {info['prefix'] + name.replace(':', '_')
+                       for info in request['characters'] for name in info['bones']}
+    if not expected_joints.issubset(joint_names):
+        raise ValueError('The saved Cascadeur skeleton changed. Restore its backup or export a fresh setup.')
+    progress('Updating ' + request['scene_name'] + ' animation…')
+    loader.import_animation(str(Path(request['transfer']) / 'animation.fbx'))
+    if _counts(scene) != counts:
+        raise RuntimeError('Animation import changed the shot control rigs.')
+    expected_frames = request['frame_end'] - request['frame_start'] + 1
+    if scene.data_viewer().get_animation_size() < expected_frames:
+        raise RuntimeError('Cascadeur imported fewer animation frames than this Blender shot.')
+    scene.set_current_frame(0)
+    _focus(target)
+    _save(target, working)
+    baseline = Path(request['transfer']) / 'baseline.fbx'
+    settings = csc.fbx.FbxSettings()
+    settings.bake_animation = True
+    settings.apply_euler_filter = False
+    loader.set_settings(settings)
+    loader.export_all_objects(str(baseline))
+    if not baseline.is_file() or not baseline.stat().st_size:
+        raise RuntimeError('Cascadeur did not export its return baseline.')
+    request = dict(request, baseline_file=str(baseline), controls=counts, pending=False)
+    _write(folder, request)
+    return {'status': 'success', 'working_file': str(working), 'controls': counts}
+
+
+def dispatch(request, progress):
+    operation = request['operation']
+    if operation == 'export':
+        results = [export_scene(item, progress) for item in request['scenes']]
+        return {'status': 'success', 'scenes': results}
+    metadata = _metadata(request['folder'])
+    if not metadata or metadata.get('pending'):
+        raise ValueError('Export this Blender scene successfully before opening or importing it.')
+    target = _target(metadata['working_file'])
+    if operation == 'open':
+        return {'status': 'success'}
+    if operation != 'import':
+        raise ValueError('Unknown scene bridge operation')
+    _save(target, metadata['working_file'])
+    path = Path(metadata['transfer']) / 'return.fbx'
+    loader = _loader(target)
+    settings = csc.fbx.FbxSettings()
+    settings.bake_animation = True
+    settings.apply_euler_filter = False
+    loader.set_settings(settings)
+    loader.export_all_objects(str(path))
+    if not path.is_file() or not path.stat().st_size:
+        raise RuntimeError('Cascadeur did not produce the return animation.')
+    return {'status': 'success', 'file': str(path), 'metadata': metadata}
+
+
+def run(scene):
+    from .client_socket import ClientSocket
+    client = None
+    try:
+        client = ClientSocket()
+        request = client.receive_message()
+        result = dispatch(request, lambda message: client.send_message({'status': 'progress', 'message': message}))
+        client.send_message(result)
+    except Exception as exc:
+        scene.error('Blender Scene Bridge: ' + str(exc))
+        if client:
+            client.send_message({'status': 'error', 'message': str(exc)})
+    finally:
+        if client:
+            client.close()

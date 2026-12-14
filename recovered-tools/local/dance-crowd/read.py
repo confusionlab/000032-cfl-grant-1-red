@@ -1,0 +1,3 @@
+import bpy
+scenes=[next(s for s in bpy.data.scenes if s.get('sb_shot_id')==sid) for sid in ['SH030','SH040']]
+result={'file':bpy.data.filepath,'active':bpy.context.scene.name,'scenes':[{'name':s.name,'frame':s.frame_current,'crowds':[{'name':o.name,'parent':o.parent.name if o.parent else None,'hideRender':o.hide_render,'hideViewport':o.hide_viewport,'collections':[c.name for c in o.users_collection],'modifiers':[(m.name,m.type,m.node_group.name if m.type=='NODES' and m.node_group else None) for m in o.modifiers]} for o in s.objects if o.get('sb_source_id')=='crowd.scatter'],'collections':[(c.name,[o.name for o in c.all_objects]) for c in s.collection.children],'camera':s.camera.name if s.camera else None} for s in scenes]}

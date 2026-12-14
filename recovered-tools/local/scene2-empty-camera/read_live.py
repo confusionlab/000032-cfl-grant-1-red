@@ -1,0 +1,5 @@
+import bpy
+
+def obj(o):
+ return {'name':o.name,'type':o.type,'parent':o.parent.name if o.parent else None,'children':[c.name for c in o.children],'matrixBasis':[list(r) for r in o.matrix_basis],'action':o.animation_data.action.name if o.animation_data and o.animation_data.action else None,'constraints':[{'name':c.name,'type':c.type,'target':getattr(c,'target',None).name if getattr(c,'target',None) else None,'attribute':getattr(c,'attribute_name',None),'mix':getattr(c,'mix_mode',None),'targetTransform':getattr(c,'apply_target_transform',None)} for c in o.constraints],'modifiers':[{'name':m.name,'type':m.type,'nodes':m.node_group.name if m.type=='NODES' and m.node_group else None} for m in o.modifiers]}
+result={'filepath':bpy.data.filepath,'version':bpy.app.version_string,'currentScene':bpy.context.scene.name,'scenes':[{'name':s.name,'camera':s.camera.name if s.camera else None,'frame':s.frame_current,'range':[s.frame_start,s.frame_end],'cameras':[o.name for o in s.objects if o.type=='CAMERA']} for s in bpy.data.scenes],'objects':[obj(o) for o in bpy.data.objects if 'Camera' in o.name and ('SH020' in o.name or 'Shake' in o.name)]}

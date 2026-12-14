@@ -1,0 +1,13 @@
+import {runSuite} from './suite.js';
+import {probeFilm} from './gpu-probes.js';
+import {probeVertices} from './vertex-probe.js';
+const panel=document.createElement('div');panel.style.cssText='position:fixed;top:60px;left:20px;z-index:99999;background:#20252b;color:white;padding:10px';panel.innerHTML='<label>QA label <input id="qa-label" value="baseline"></label> <button id="qa-capture">Capture parity frame</button><span id="qa-status">Ready</span>';document.body.append(panel);
+document.querySelector('#qa-capture').onclick=async()=>{const status=document.querySelector('#qa-status');try{const p=window.customPaint;if(!p)throw Error('Not ready');const scene=document.querySelector('#demo-scene').value,frame=document.querySelector('#source-frame').value,label=document.querySelector('#qa-label').value.replace(/[^a-zA-Z0-9_-]/g,'_'),sphere=document.querySelector('#pigment-enabled').checked;const name=`${label}-${scene}-${frame}-${sphere?'sphere':'base'}`;status.textContent='Capturing '+name;const blob=await p.engine.exportPng(2770,64);const diagnostics=p.engine.exportDiagnostics();await fetch('http://127.0.0.1:5178/'+name+'.png',{method:'POST',body:blob});await fetch('http://127.0.0.1:5178/'+name+'.json',{method:'POST',body:JSON.stringify({graphics:p.engine.graphicsInfo(),diagnostics})});status.textContent='Saved '+name;}catch(e){status.textContent='Error '+e;console.error(e);}};
+
+const probe=document.createElement('button');probe.textContent='Probe ribbon vertices';panel.append(probe);probe.onclick=async()=>{try{await probeVertices(window.customPaint.engine,document.querySelector('#qa-label').value);document.querySelector('#qa-status').textContent='Vertex probe saved';}catch(e){document.querySelector('#qa-status').textContent=String(e);console.error(e);}};
+
+const diagnostic=document.createElement('select');diagnostic.setAttribute('aria-label','QA diagnostic');diagnostic.innerHTML='<option value="0">Paint</option><option value="4">Overlap</option><option value="2">Pigment</option><option value="1">Multiplier</option>';panel.append(diagnostic);diagnostic.onchange=()=>window.customPaint.engine.setVisibilityDiagnostic(Number(diagnostic.value));
+
+const film=document.createElement('button');film.textContent='Verify film math';panel.append(film);film.onclick=async()=>{try{const result=await probeFilm(window.customPaint.engine);document.querySelector('#qa-status').textContent=JSON.stringify(result);}catch(e){document.querySelector('#qa-status').textContent=String(e);}};
+
+const suite=document.createElement('button');suite.textContent='Run parity suite';panel.append(suite);suite.onclick=async()=>{suite.disabled=true;try{await runSuite();}finally{suite.disabled=false;}};
